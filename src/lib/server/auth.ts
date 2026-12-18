@@ -1,0 +1,355 @@
+import crypto from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+import { cookies } from "next/headers";
+import type { SessionUser, UserRole } from "@/lib/types";
+import { decryptSensitiveValue } from "./crypto";
+import { getPersistentLocalSecret, getSupabaseEnv, isLocalDevDbMode } from "./runtime";
+import { execServiceQuery } from "./local-pg";
+import { createSupabaseAdminClient, createSupabaseServerClient } from "./supabase";
+import { verifyTotpCode } from "./totp";
+
+export const LOCAL_SESSION_COOKIE = "settlement_local_session";
+
+export class AuthError extends Error {
+  public readonly statusCode: number;
+  public readonly requiresMainAdminAuth?: boolean;
+  constructor(
+    message: string,
+    statusCode: number,
+    opts?: { requiresMainAdminAuth?: boolean }
+  ) {
+    super(message);
+    this.name = "AuthError";
+    this.statusCode = statusCode;
+    this.requiresMainAdminAuth = opts?.requiresMainAdminAuth;
+  }
+}
+
+function getLocalAuthSecret(): string {
+  return getPersistentLocalSecret();
+}
+
+export function hashPasswordLocal(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `scrypt$${salt}$${hash}`;
+}
+
+export function verifyPasswordLocal(password: string, storedHash: string): boolean {
+  const parts = storedHash.split("$");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  const actualBuf = crypto.scryptSync(password, salt, 64);
+  const expectedBuf = Buffer.from(expectedHex, "hex");
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+export function createLocalSessionToken(userId: string, ttlSeconds = 60 * 60 * 12): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      sub: userId,
+      exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+      jti: crypto.randomUUID(),
+    }),
+    "utf8"
+  ).toString("base64url");
+
+  const sig = crypto
+    .createHmac("sha256", getLocalAuthSecret())
+    .update(payload)
+    .digest("base64url");
+
+  return `${payload}.${sig}`;
+}
+
+export function verifyLocalSessionToken(token: string | undefined | null): string | null {
+  if (!token) return null;
+  const dot = token.indexOf(".");
+  if (dot <= 0) return null;
+  const payload = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  if (!payload || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac("sha256", getLocalAuthSecret())
+    .update(payload)
+    .digest("base64url");
+
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      sub?: string;
+      exp?: number;
+    };
+    if (!parsed.sub || !parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    return parsed.sub;
+  } catch {
+    return null;
+  }
+}
+
+export async function getSessionUser(): Promise<{ user: SessionUser | null; disabled: boolean }> {
+  if (isLocalDevDbMode()) {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(LOCAL_SESSION_COOKIE)?.value;
+    const userId = verifyLocalSessionToken(token);
+    if (!userId) return { user: null, disabled: false };
+
+    const res = await execServiceQuery<{
+      id: string;
+      email: string;
+      full_name: string;
+      role: UserRole;
+      is_active: boolean;
+      is_main_admin: boolean;
+      staff_code: string | null;
+    }>(
+      `SELECT id, email, full_name, role, is_active, COALESCE(is_main_admin, false) AS is_main_admin, staff_code
+       FROM public.profiles WHERE id = $1 LIMIT 1`,
+      [userId]
+    );
+    const row = res.rows[0];
+    if (!row) return { user: null, disabled: false };
+    if (!row.is_active) return { user: null, disabled: true };
+
+    return {
+      user: {
+        id: row.id,
+        email: row.email,
+        fullName: row.full_name,
+        role: row.role,
+        isActive: row.is_active,
+        isMainAdmin: Boolean(row.is_main_admin),
+        staffCode: row.staff_code ?? null,
+      },
+      disabled: false,
+    };
+  }
+
+  // Supabase Cloud mode
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user: authUser },
+    error,
+  } = await supabase.auth.getUser();
+
+  if (error || !authUser) {
+    return { user: null, disabled: false };
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { data: profile } = await admin
+    .from("profiles")
+    .select("id, email, full_name, role, is_active, is_main_admin, staff_code")
+    .eq("id", authUser.id)
+    .single();
+
+  if (!profile) {
+    return { user: null, disabled: false };
+  }
+  if (!profile.is_active) {
+    return { user: null, disabled: true };
+  }
+
+  return {
+    user: {
+      id: profile.id,
+      email: profile.email,
+      fullName: profile.full_name,
+      role: profile.role as UserRole,
+      isActive: Boolean(profile.is_active),
+      isMainAdmin: Boolean(profile.is_main_admin),
+      staffCode: (profile.staff_code as string | null) ?? null,
+    },
+    disabled: false,
+  };
+}
+
+export async function requireAuthenticatedUser(): Promise<SessionUser> {
+  const { user, disabled } = await getSessionUser();
+  if (disabled) {
+    throw new AuthError("Your account has been disabled by an administrator.", 403);
+  }
+  if (!user) {
+    throw new AuthError("Authentication required", 401);
+  }
+  return user;
+}
+
+export async function requireAdmin(): Promise<SessionUser> {
+  const user = await requireAuthenticatedUser();
+  if (user.role !== "admin") {
+    throw new AuthError("Forbidden: Admin access required", 403);
+  }
+  return user;
+}
+
+export async function requireMainAdmin(): Promise<SessionUser> {
+  const user = await requireAdmin();
+  if (!user.isMainAdmin) {
+    throw new AuthError(
+      "Forbidden: Restricted exclusively to the Main Admin account.",
+      403
+    );
+  }
+  return user;
+}
+
+export async function verifyUserAccountPassword(
+  userId: string,
+  email: string,
+  rawPassword: string
+): Promise<boolean> {
+  if (!rawPassword) return false;
+  if (isLocalDevDbMode()) {
+    const res = await execServiceQuery<{ encrypted_password: string }>(
+      `SELECT encrypted_password FROM auth.users WHERE id = $1 LIMIT 1`,
+      [userId]
+    );
+    const hash = res.rows[0]?.encrypted_password;
+    return Boolean(hash && verifyPasswordLocal(rawPassword, hash));
+  }
+
+  const { url, anonKey } = getSupabaseEnv();
+  const ephemeral = createClient(url, anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { error } = await ephemeral.auth.signInWithPassword({
+    email,
+    password: rawPassword,
+  });
+  return !error;
+}
+
+export async function readMasterPinHash(): Promise<string | null> {
+  if (isLocalDevDbMode()) {
+    const res = await execServiceQuery<{ master_reset_pin_hash: string | null }>(
+      `SELECT master_reset_pin_hash FROM public.app_settings WHERE id = 1`
+    );
+    return res.rows[0]?.master_reset_pin_hash ?? null;
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { data } = await admin
+    .from("app_settings")
+    .select("master_reset_pin_hash")
+    .eq("id", 1)
+    .single();
+  return (data?.master_reset_pin_hash as string | null) ?? null;
+}
+
+export async function verifyMainAdminTotpCode(
+  rawCode: string
+): Promise<{ ok: boolean; error?: string }> {
+  const code = rawCode.replace(/\s+/g, "").trim();
+  if (!/^\d{6}$/.test(code)) {
+    return { ok: false, error: "Enter Main Admin's 6-digit Authenticator App code." };
+  }
+
+  let mainRow: {
+    id: string;
+    totp_enabled: boolean;
+    totp_secret_encrypted: string | null;
+  } | null = null;
+
+  if (isLocalDevDbMode()) {
+    const res = await execServiceQuery<{
+      id: string;
+      totp_enabled: boolean;
+      totp_secret_encrypted: string | null;
+    }>(
+      `SELECT p.id, COALESCE(us.totp_enabled, false) AS totp_enabled, us.totp_secret_encrypted
+       FROM public.profiles p
+       LEFT JOIN public.user_security us ON us.user_id = p.id
+       WHERE p.is_main_admin = true AND p.is_active = true
+       LIMIT 1`
+    );
+    mainRow = res.rows[0] ?? null;
+  } else {
+    const admin = createSupabaseAdminClient();
+    const { data: mainProf } = await admin
+      .from("profiles")
+      .select("id")
+      .eq("is_main_admin", true)
+      .eq("is_active", true)
+      .limit(1)
+      .single();
+    if (mainProf?.id) {
+      const { data: sec } = await admin
+        .from("user_security")
+        .select("totp_enabled, totp_secret_encrypted")
+        .eq("user_id", mainProf.id)
+        .single();
+      mainRow = {
+        id: mainProf.id,
+        totp_enabled: Boolean(sec?.totp_enabled),
+        totp_secret_encrypted: (sec?.totp_secret_encrypted as string | null) ?? null,
+      };
+    }
+  }
+
+  if (!mainRow?.totp_enabled || !mainRow.totp_secret_encrypted) {
+    return {
+      ok: false,
+      error:
+        "Main Admin must link an Authenticator App (TOTP 2FA) before authorizing sensitive actions.",
+    };
+  }
+
+  const secret = decryptSensitiveValue(mainRow.totp_secret_encrypted);
+  if (!verifyTotpCode(secret, code)) {
+    return { ok: false, error: "Invalid Main Admin 6-digit Authenticator App code." };
+  }
+
+  return { ok: true };
+}
+
+export async function assertMainAdminOrSensitiveApproval(
+  actor: SessionUser,
+  rawMainAdminTotpCode?: string | null
+): Promise<{ approvedByMainAdminTotp: boolean }> {
+  if (actor.role !== "admin") {
+    throw new AuthError("Forbidden: Admin access required", 403);
+  }
+  if (actor.isMainAdmin) {
+    return { approvedByMainAdminTotp: false };
+  }
+
+  const check = await verifyMainAdminTotpCode(rawMainAdminTotpCode || "");
+  if (!check.ok) {
+    throw new AuthError(
+      check.error ||
+        "Sensitive control requires Main Admin Authenticator App approval.",
+      403,
+      { requiresMainAdminAuth: true }
+    );
+  }
+  return { approvedByMainAdminTotp: true };
+}
+
+export async function hasAnyProfiles(): Promise<boolean> {
+  if (isLocalDevDbMode()) {
+    const res = await execServiceQuery<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM public.profiles`
+    );
+    return Number(res.rows[0]?.count ?? "0") > 0;
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { count, error } = await admin
+    .from("profiles")
+    .select("id", { count: "exact", head: true });
+  if (error) {
+    throw new Error(error.message);
+  }
+  return (count ?? 0) > 0;
+}

@@ -1,0 +1,446 @@
+import crypto from "node:crypto";
+import { NextRequest } from "next/server";
+import { z } from "zod";
+import {
+  LOCAL_SESSION_COOKIE,
+  createLocalSessionToken,
+  verifyPasswordLocal,
+} from "@/lib/server/auth";
+import { decryptSensitiveValue, encryptSensitiveValue } from "@/lib/server/crypto";
+import { handleApiError, jsonNoStore, rateLimitedResponse } from "@/lib/server/http";
+import { execServiceQuery } from "@/lib/server/local-pg";
+import { checkRateLimit, getClientIp, resetRateLimit } from "@/lib/server/rate-limit";
+import { isLocalDevDbMode } from "@/lib/server/runtime";
+import { createSupabaseAdminClient, createSupabaseServerClient } from "@/lib/server/supabase";
+import {
+  buildTotpUri,
+  generateBackupCodes,
+  generateTotpSecret,
+  hashOtpValue,
+  verifyTotpCode,
+} from "@/lib/server/totp";
+
+const LoginSchema = z.object({
+  email: z.string().trim().email(),
+  password: z.string().min(1),
+  otpCode: z.string().trim().optional(),
+  enrollChallengeId: z.string().trim().optional(),
+});
+
+function sha256(val: string): string {
+  return crypto.createHash("sha256").update(val).digest("hex");
+}
+
+async function getSecurityRow(userId: string) {
+  if (isLocalDevDbMode()) {
+    const res = await execServiceQuery<{
+      totp_enabled: boolean;
+      totp_secret_encrypted: string | null;
+      backup_codes_hashes: string[];
+    }>(
+      `SELECT totp_enabled, totp_secret_encrypted, backup_codes_hashes
+       FROM public.user_security WHERE user_id = $1 LIMIT 1`,
+      [userId]
+    );
+    return res.rows[0] ?? null;
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { data } = await admin
+    .from("user_security")
+    .select("totp_enabled, totp_secret_encrypted, backup_codes_hashes")
+    .eq("user_id", userId)
+    .single();
+  return (data as {
+    totp_enabled: boolean;
+    totp_secret_encrypted: string | null;
+    backup_codes_hashes: string[];
+  } | null) ?? null;
+}
+
+async function beginAdminEnrollment(user: { id: string; email: string }): Promise<{
+  requiresAdminTotpEnrollment: true;
+  challengeId: string;
+  secret: string;
+  otpauthUri: string;
+}> {
+  const existing = await getSecurityRow(user.id);
+  const secret = existing?.totp_secret_encrypted
+    ? decryptSensitiveValue(existing.totp_secret_encrypted)
+    : generateTotpSecret();
+  const encrypted = existing?.totp_secret_encrypted ?? encryptSensitiveValue(secret);
+  const otpauthUri = buildTotpUri(secret, user.email);
+
+  const rawChallenge = crypto.randomBytes(24).toString("base64url");
+  const challengeHash = sha256(rawChallenge);
+  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+
+  if (isLocalDevDbMode()) {
+    await execServiceQuery(
+      `INSERT INTO public.user_security (user_id, totp_secret_encrypted, totp_enabled, updated_at)
+       VALUES ($1, $2, false, now())
+       ON CONFLICT (user_id) DO UPDATE
+       SET totp_secret_encrypted = EXCLUDED.totp_secret_encrypted,
+           totp_enabled = false,
+           updated_at = now()`,
+      [user.id, encrypted]
+    );
+    await execServiceQuery(
+      `INSERT INTO public.auth_otp_challenges (user_id, purpose, code_hash, expires_at)
+       VALUES ($1, 'admin_login_enroll', $2, $3)`,
+      [user.id, challengeHash, expiresAt]
+    );
+  } else {
+    const admin = createSupabaseAdminClient();
+    await admin.from("user_security").upsert({
+      user_id: user.id,
+      totp_secret_encrypted: encrypted,
+      totp_enabled: false,
+      updated_at: new Date().toISOString(),
+    });
+    await admin.from("auth_otp_challenges").insert({
+      user_id: user.id,
+      purpose: "admin_login_enroll",
+      code_hash: challengeHash,
+      expires_at: expiresAt,
+    });
+  }
+
+  return {
+    requiresAdminTotpEnrollment: true,
+    challengeId: rawChallenge,
+    secret,
+    otpauthUri,
+  };
+}
+
+async function completeAdminEnrollment(
+  user: { id: string; email: string },
+  enrollChallengeId: string,
+  otpCode: string
+): Promise<{ ok: boolean; error?: string; backupCodes?: string[] }> {
+  const challengeHash = sha256(enrollChallengeId);
+  const sec = await getSecurityRow(user.id);
+  if (!sec?.totp_secret_encrypted) {
+    return { ok: false, error: "Authenticator setup session expired. Please sign in again." };
+  }
+
+  const secret = decryptSensitiveValue(sec.totp_secret_encrypted);
+  if (!verifyTotpCode(secret, otpCode)) {
+    return { ok: false, error: "Invalid 6-digit code from your Authenticator App." };
+  }
+
+  if (isLocalDevDbMode()) {
+    const chRes = await execServiceQuery<{ id: string }>(
+      `UPDATE public.auth_otp_challenges
+       SET consumed_at = now()
+       WHERE user_id = $1
+         AND purpose = 'admin_login_enroll'
+         AND code_hash = $2
+         AND consumed_at IS NULL
+         AND expires_at > now()
+       RETURNING id`,
+      [user.id, challengeHash]
+    );
+    if (chRes.rows.length === 0) {
+      return { ok: false, error: "Enrollment session expired. Please submit email & password again." };
+    }
+    const { plain, hashes } = generateBackupCodes(8);
+    await execServiceQuery(
+      `UPDATE public.user_security
+       SET totp_enabled = true, backup_codes_hashes = $1::jsonb, updated_at = now()
+       WHERE user_id = $2`,
+      [JSON.stringify(hashes), user.id]
+    );
+    await execServiceQuery(
+      `INSERT INTO public.audit_events (actor_id, actor_email, actor_role, action, record_type, record_id, new_value)
+       VALUES ($1, $2, 'admin', 'auth.2fa_enabled', 'profiles', $3, $4::jsonb)`,
+      [user.id, user.email, user.id, JSON.stringify({ via: "mandatory_admin_login_enroll" })]
+    ).catch(() => undefined);
+    return { ok: true, backupCodes: plain };
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { data } = await admin
+    .from("auth_otp_challenges")
+    .select("id")
+    .eq("user_id", user.id)
+    .eq("purpose", "admin_login_enroll")
+    .eq("code_hash", challengeHash)
+    .is("consumed_at", null)
+    .gt("expires_at", new Date().toISOString())
+    .limit(1);
+  if (!data?.[0]?.id) {
+    return { ok: false, error: "Enrollment session expired. Please submit email & password again." };
+  }
+  await admin
+    .from("auth_otp_challenges")
+    .update({ consumed_at: new Date().toISOString() })
+    .eq("id", data[0].id);
+
+  const { plain, hashes } = generateBackupCodes(8);
+  await admin
+    .from("user_security")
+    .update({
+      totp_enabled: true,
+      backup_codes_hashes: hashes,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("user_id", user.id);
+
+  await admin.from("audit_events").insert({
+    actor_id: user.id,
+    actor_email: user.email,
+    actor_role: "admin",
+    action: "auth.2fa_enabled",
+    record_type: "profiles",
+    record_id: user.id,
+    new_value: { via: "mandatory_admin_login_enroll" },
+  });
+
+  return { ok: true, backupCodes: plain };
+}
+
+async function verifyUserSecondFactor(
+  user: { id: string; email: string; role: "admin" | "staff" },
+  otpCode?: string,
+  enrollChallengeId?: string
+): Promise<
+  | { ok: true; usedBackupCodeHash?: string; newlyEnrolledBackupCodes?: string[] }
+  | { ok: false; requiresTwoFactor: true; error?: string }
+  | { ok: false; requiresAdminTotpEnrollment: true; challengeId?: string; secret?: string; otpauthUri?: string; error?: string }
+> {
+  const sec = await getSecurityRow(user.id);
+
+  // Admins MUST ALWAYS verify their own individual Authenticator App TOTP on login.
+  // If not yet linked (e.g. freshly promoted Staff -> Admin), enforce inline TOTP pairing before session issuance.
+  if (user.role === "admin" && (!sec || !sec.totp_enabled || !sec.totp_secret_encrypted)) {
+    if (enrollChallengeId && otpCode?.trim()) {
+      const done = await completeAdminEnrollment(user, enrollChallengeId, otpCode);
+      if (!done.ok) {
+        return { ok: false, requiresAdminTotpEnrollment: true, error: done.error };
+      }
+      return { ok: true, newlyEnrolledBackupCodes: done.backupCodes };
+    }
+    const init = await beginAdminEnrollment(user);
+    return { ok: false, ...init };
+  }
+
+  if (!sec || !sec.totp_enabled || !sec.totp_secret_encrypted) {
+    return { ok: true };
+  }
+
+  if (!otpCode || !otpCode.trim()) {
+    return { ok: false, requiresTwoFactor: true };
+  }
+
+  const secret = decryptSensitiveValue(sec.totp_secret_encrypted);
+  if (verifyTotpCode(secret, otpCode)) {
+    return { ok: true };
+  }
+
+  const hashes = Array.isArray(sec.backup_codes_hashes) ? sec.backup_codes_hashes : [];
+  const candidateHash = hashOtpValue(otpCode);
+  if (hashes.includes(candidateHash)) {
+    const remaining = hashes.filter((h) => h !== candidateHash);
+    if (isLocalDevDbMode()) {
+      await execServiceQuery(
+        `UPDATE public.user_security SET backup_codes_hashes = $1::jsonb, updated_at = now() WHERE user_id = $2`,
+        [JSON.stringify(remaining), user.id]
+      );
+    } else {
+      const admin = createSupabaseAdminClient();
+      await admin
+        .from("user_security")
+        .update({ backup_codes_hashes: remaining, updated_at: new Date().toISOString() })
+        .eq("user_id", user.id);
+    }
+    return { ok: true, usedBackupCodeHash: candidateHash };
+  }
+
+  return { ok: false, requiresTwoFactor: true, error: "Invalid 6-digit Authenticator or backup code" };
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = LoginSchema.parse(await req.json());
+    const email = body.email.toLowerCase();
+    const ip = getClientIp(req);
+    const limitKey = `login:${ip}:${email}`;
+    const rl = checkRateLimit(limitKey, 25, 10 * 60 * 1000);
+    if (!rl.allowed) {
+      return rateLimitedResponse(rl.retryAfterSeconds);
+    }
+
+    if (isLocalDevDbMode()) {
+      const res = await execServiceQuery<{
+        id: string;
+        email: string;
+        encrypted_password: string;
+        full_name: string;
+        role: "admin" | "staff";
+        is_active: boolean;
+        is_main_admin: boolean;
+        staff_code: string | null;
+      }>(
+        `SELECT u.id, u.email, u.encrypted_password, p.full_name, p.role, p.is_active,
+                COALESCE(p.is_main_admin, false) AS is_main_admin, p.staff_code
+         FROM auth.users u
+         JOIN public.profiles p ON p.id = u.id
+         WHERE lower(u.email) = $1
+         LIMIT 1`,
+        [email]
+      );
+
+      const user = res.rows[0];
+      if (!user || !user.encrypted_password || !verifyPasswordLocal(body.password, user.encrypted_password)) {
+        if (user) {
+          await execServiceQuery(
+            `INSERT INTO public.audit_events (actor_id, actor_email, actor_role, action, record_type, record_id, new_value)
+             VALUES ($1, $2, $3, 'auth.login_failed', 'profiles', $4, $5::jsonb)`,
+            [user.id, user.email, user.role, user.id, JSON.stringify({ ip })]
+          ).catch(() => undefined);
+        }
+        return jsonNoStore({ error: "Invalid email or password" }, 401);
+      }
+      if (!user.is_active) {
+        return jsonNoStore({ error: "Account is disabled. Contact your administrator." }, 403);
+      }
+
+      const mfa = await verifyUserSecondFactor(
+        { id: user.id, email: user.email, role: user.role },
+        body.otpCode,
+        body.enrollChallengeId
+      );
+      if (!mfa.ok) {
+        if ("requiresAdminTotpEnrollment" in mfa) {
+          return jsonNoStore(
+            {
+              requiresAdminTotpEnrollment: true,
+              challengeId: mfa.challengeId,
+              secret: mfa.secret,
+              otpauthUri: mfa.otpauthUri,
+              error: mfa.error,
+            },
+            mfa.error ? 401 : 200
+          );
+        }
+        return jsonNoStore(
+          { requiresTwoFactor: true, role: user.role, error: mfa.error },
+          mfa.error ? 401 : 200
+        );
+      }
+
+      resetRateLimit(limitKey);
+      await execServiceQuery(
+        `INSERT INTO public.audit_events (actor_id, actor_email, actor_role, action, record_type, record_id, new_value)
+         VALUES ($1, $2, $3, 'auth.login_success', 'profiles', $4, $5::jsonb)`,
+        [
+          user.id,
+          user.email,
+          user.role,
+          user.id,
+          JSON.stringify({ mfa_verified: Boolean(body.otpCode), used_backup_code: Boolean(mfa.usedBackupCodeHash) }),
+        ]
+      ).catch(() => undefined);
+
+      const token = createLocalSessionToken(user.id);
+      const redirectTo = user.role === "admin" ? "/dashboard" : "/data-entry";
+      const response = jsonNoStore({
+        user: {
+          id: user.id,
+          email: user.email,
+          fullName: user.full_name,
+          role: user.role,
+          isActive: user.is_active,
+          isMainAdmin: Boolean(user.is_main_admin),
+          staffCode: user.staff_code,
+        },
+        redirectTo,
+      });
+
+      response.cookies.set(LOCAL_SESSION_COOKIE, token, {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure: process.env.NODE_ENV === "production",
+        maxAge: 60 * 60 * 12,
+      });
+      return response;
+    }
+
+    const supabase = await createSupabaseServerClient();
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password: body.password,
+    });
+
+    if (error || !data.user) {
+      return jsonNoStore({ error: "Invalid email or password" }, 401);
+    }
+
+    const admin = createSupabaseAdminClient();
+    const { data: profile } = await admin
+      .from("profiles")
+      .select("id, email, full_name, role, is_active, is_main_admin, staff_code")
+      .eq("id", data.user.id)
+      .single();
+
+    if (!profile || !profile.is_active) {
+      await supabase.auth.signOut();
+      return jsonNoStore({ error: "Account is disabled or not provisioned. Contact your administrator." }, 403);
+    }
+
+    const mfa = await verifyUserSecondFactor(
+      { id: profile.id, email: profile.email, role: profile.role as "admin" | "staff" },
+      body.otpCode,
+      body.enrollChallengeId
+    );
+    if (!mfa.ok) {
+      await supabase.auth.signOut();
+      if ("requiresAdminTotpEnrollment" in mfa) {
+        return jsonNoStore(
+          {
+            requiresAdminTotpEnrollment: true,
+            challengeId: mfa.challengeId,
+            secret: mfa.secret,
+            otpauthUri: mfa.otpauthUri,
+            error: mfa.error,
+          },
+          mfa.error ? 401 : 200
+        );
+      }
+      return jsonNoStore(
+        { requiresTwoFactor: true, role: profile.role, error: mfa.error },
+        mfa.error ? 401 : 200
+      );
+    }
+
+    resetRateLimit(limitKey);
+    await admin.from("audit_events").insert({
+      actor_id: profile.id,
+      actor_email: profile.email,
+      actor_role: profile.role,
+      action: "auth.login_success",
+      record_type: "profiles",
+      record_id: profile.id,
+      new_value: { mfa_verified: Boolean(body.otpCode) },
+    });
+
+    const redirectTo = profile.role === "admin" ? "/dashboard" : "/data-entry";
+    return jsonNoStore({
+      user: {
+        id: profile.id,
+        email: profile.email,
+        fullName: profile.full_name,
+        role: profile.role,
+        isActive: profile.is_active,
+        isMainAdmin: Boolean(profile.is_main_admin),
+        staffCode: (profile.staff_code as string | null) ?? null,
+      },
+      redirectTo,
+    });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "name": "multi-currency-settlement-portal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Multi-Currency Settlement & Reconciliation Portal with Daily FX Engine, Chargeback Reversals, and Private KYC Storage",
+  "scripts": {
+    "dev": "node node_modules/next/dist/bin/next dev",
+    "build": "node node_modules/next/dist/bin/next build",
+    "start": "node node_modules/next/dist/bin/next start",
+    "lint": "node node_modules/eslint/bin/eslint.js .",
+    "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
+    "test:unit": "node node_modules/vitest/vitest.mjs run tests/unit",
+    "test:db": "node node_modules/vitest/vitest.mjs run tests/db",
+    "test": "node node_modules/vitest/vitest.mjs run",
+    "test:e2e": "node node_modules/@playwright/test/cli.js test",
+    "db:seed-local": "node node_modules/tsx/dist/cli.mjs scripts/seed-local.ts",
+    "db:reset-local": "node node_modules/tsx/dist/cli.mjs scripts/reset-local.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.3.15",
+    "@supabase/ssr": "0.6.1",
+    "@supabase/supabase-js": "2.49.4",
+    "decimal.js": "10.5.0",
+    "exceljs": "4.4.0",
+    "lucide-react": "0.511.0",
+    "next": "15.5.31",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "zod": "3.24.4"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "3.3.1",
+    "@playwright/test": "1.52.0",
+    "@tailwindcss/postcss": "4.1.6",
+    "@types/node": "22.15.17",
+    "@types/react": "19.1.2",
+    "@types/react-dom": "19.1.2",
+    "eslint": "9.26.0",
+    "eslint-config-next": "15.5.31",
+    "tailwindcss": "4.1.6",
+    "tsx": "4.19.4",
+    "typescript": "5.8.3",
+    "vitest": "3.1.3"
+  }
+}
