@@ -23,6 +23,7 @@ import {
 const LoginSchema = z.object({
   email: z.string().trim().email(),
   password: z.string().min(1),
+  rememberMe: z.boolean().optional(),
   otpCode: z.string().trim().optional(),
   enrollChallengeId: z.string().trim().optional(),
 });
@@ -344,7 +345,8 @@ export async function POST(req: NextRequest) {
         ]
       ).catch(() => undefined);
 
-      const token = createLocalSessionToken(user.id);
+      const sessionTtlSeconds = body.rememberMe ? 60 * 60 * 24 * 7 : 60 * 60 * 12;
+      const token = createLocalSessionToken(user.id, sessionTtlSeconds);
       const redirectTo = user.role === "admin" ? "/dashboard" : "/data-entry";
       const response = jsonNoStore({
         user: {
@@ -364,7 +366,7 @@ export async function POST(req: NextRequest) {
         sameSite: "lax",
         path: "/",
         secure: process.env.NODE_ENV === "production",
-        maxAge: 60 * 60 * 12,
+        maxAge: sessionTtlSeconds,
       });
       return response;
     }

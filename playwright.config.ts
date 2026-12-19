@@ -39,6 +39,7 @@ export default defineConfig({
       LOCAL_AUTH_SECRET: "playwright-local-test-secret-at-least-32-chars",
       APP_DEFAULT_TIMEZONE: "Asia/Kolkata",
       NEXT_PUBLIC_RUNTIME_MODE: "local",
+      INITIAL_SETUP_TOKEN: "",
     },
   },
 });

@@ -39,6 +39,7 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     // 1. One-time Initial Main Admin Setup (Full Name, Email, Phone, Address, Govt ID, Birth Date, Password, 10-Digit PIN)
     await adminPage.goto("/");
     await expect(adminPage).toHaveURL(/\/setup/);
+    await expect(adminPage.locator("body")).not.toContainText(/Settleflow|© 2026/i);
     await adminPage.fill("#setup-name", "Mehul Parmar");
     await adminPage.fill("#setup-email", "admin@e2e.local");
     await adminPage.fill("#setup-phone", "+91 9876543210");
@@ -814,7 +815,16 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     // 9C. Verify Main Admin Sign-In MUST pass Email + Password + Authenticator App code (using newly updated email!)
     const loginTestContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const loginTestPage = await loginTestContext.newPage();
+    attachConsoleChecks(loginTestPage, "login-test");
     await loginTestPage.goto("/login");
+    await expect(loginTestPage.locator("h1")).toHaveText("Welcome back");
+    await expect(loginTestPage.locator("body")).not.toContainText(/Settleflow|© 2026/i);
+    await loginTestPage.setViewportSize({ width: 360, height: 800 });
+    const loginMobileOverflow = await loginTestPage.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(loginMobileOverflow).toBeLessThanOrEqual(1);
+    await loginTestPage.setViewportSize({ width: 1440, height: 900 });
     const adminOtpStatus = await loginTestPage.evaluate(async () => {
       const r = await fetch("/api/auth/otp", {
         method: "POST",
@@ -826,6 +836,11 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     expect(adminOtpStatus).toBe(403);
     await loginTestPage.fill("#login-email", "admin.mehul@e2e.local");
     await loginTestPage.fill("#login-password", "AdminStrongPass#2026");
+    await loginTestPage.click('button[aria-label="Show password"]');
+    await expect(loginTestPage.locator("#login-password")).toHaveAttribute("type", "text");
+    await loginTestPage.click('button[aria-label="Hide password"]');
+    await expect(loginTestPage.locator("#login-password")).toHaveAttribute("type", "password");
+    await loginTestPage.check("#login-remember");
     await loginTestPage.click('button:has-text("Sign In")');
     await expect(loginTestPage.locator("#login-2fa")).toBeVisible();
     await expect(loginTestPage).toHaveURL(/\/login/);
