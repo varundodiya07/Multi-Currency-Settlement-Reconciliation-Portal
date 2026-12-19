@@ -337,7 +337,28 @@ export function DataEntryClient({ role }: { role: UserRole }) {
         setAccountId(qAcc);
       }
     }
+    if (sp.get("action") === "reconcile") {
+      setReconcileOpen(true);
+    }
   }, [boot]);
+
+  useEffect(() => {
+    const onDeepLink = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ pathname?: string; search?: string; hash?: string }>).detail;
+      if (detail?.pathname !== "/data-entry") return;
+      const sp = new URLSearchParams(detail.search ?? "");
+      if (sp.get("action") === "reconcile") {
+        setReconcileOpen(true);
+      }
+      if (detail.hash) {
+        requestAnimationFrame(() => {
+          document.getElementById(detail.hash!.replace(/^#/, ""))?.scrollIntoView({ behavior: "smooth" });
+        });
+      }
+    };
+    window.addEventListener("portal:deep-link", onDeepLink);
+    return () => window.removeEventListener("portal:deep-link", onDeepLink);
+  }, []);
 
   useEffect(() => {
     void loadLedger();
@@ -1027,7 +1048,7 @@ export function DataEntryClient({ role }: { role: UserRole }) {
       ) : null}
 
       {/* Quick Entry Form + Live Calculation Preview */}
-      <section className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+      <section id="quick-entry-form" className="grid grid-cols-1 gap-5 xl:grid-cols-12">
         <form
           onSubmit={handleSubmit}
           onKeyDown={(e) => {
@@ -1678,7 +1699,7 @@ export function DataEntryClient({ role }: { role: UserRole }) {
       </section>
 
       {/* Searchable Transaction Ledger */}
-      <section className="rounded-xl border border-slate-200 bg-white shadow-xs">
+      <section id="ledger-feed" className="rounded-xl border border-slate-200 bg-white shadow-xs">
         <div className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur p-4 space-y-3 rounded-t-xl">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900">

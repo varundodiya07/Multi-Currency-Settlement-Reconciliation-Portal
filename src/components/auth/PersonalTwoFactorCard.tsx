@@ -24,6 +24,7 @@ export function PersonalTwoFactorCard({ compact = false }: PersonalTwoFactorCard
 
   const [disablePrompt, setDisablePrompt] = useState<"disable" | "replace" | null>(null);
   const [disablePassword, setDisablePassword] = useState("");
+  const [disableMfaCode, setDisableMfaCode] = useState("");
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -116,13 +117,18 @@ export function PersonalTwoFactorCard({ compact = false }: PersonalTwoFactorCard
       const res = await fetch("/api/auth/2fa", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "disable_totp", currentPassword: disablePassword }),
+        body: JSON.stringify({
+          action: "disable_totp",
+          currentPassword: disablePassword,
+          code: disableMfaCode,
+        }),
       });
       const json = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(json.error || "Failed to disable Google Authenticator");
       const mode = disablePrompt;
       setDisablePrompt(null);
       setDisablePassword("");
+      setDisableMfaCode("");
       setBackupCodes([]);
       await loadStatus();
       window.dispatchEvent(new CustomEvent("portal:security-updated"));
@@ -276,6 +282,7 @@ export function PersonalTwoFactorCard({ compact = false }: PersonalTwoFactorCard
             onClick={() => {
               setDisablePrompt("replace");
               setDisablePassword("");
+              setDisableMfaCode("");
               setError(null);
             }}
             className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-3 font-semibold text-teal-900 hover:bg-teal-100 disabled:opacity-50"
@@ -289,6 +296,7 @@ export function PersonalTwoFactorCard({ compact = false }: PersonalTwoFactorCard
             onClick={() => {
               setDisablePrompt("disable");
               setDisablePassword("");
+              setDisableMfaCode("");
               setError(null);
             }}
             className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-3 font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
@@ -303,23 +311,35 @@ export function PersonalTwoFactorCard({ compact = false }: PersonalTwoFactorCard
         <form onSubmit={submitDisableOrReplace} className="rounded-xl border border-amber-300 bg-amber-50/70 p-3 space-y-2.5">
           <p className="font-semibold text-amber-950">
             {disablePrompt === "disable"
-              ? "Confirm your current password to disable Google Authenticator (login will return to Email + Password only):"
-              : "Confirm your current password to unlink your old device and pair a new Google Authenticator:"}
+              ? "Confirm your current password and live Google Authenticator code to disable 2FA (login will return to Email + Password only):"
+              : "Confirm your current password and live Google Authenticator code to unlink your old device and pair a new QR:"}
           </p>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <input
               id="self-disable-2fa-pass"
               type="password"
               required
               value={disablePassword}
               onChange={(e) => setDisablePassword(e.target.value)}
-              placeholder="Enter current password"
-              className="flex-1 min-w-[180px] min-h-[38px] rounded-lg border border-amber-300 bg-white px-3 text-xs"
+              placeholder="Current password"
+              className="min-h-[40px] rounded-lg border border-amber-300 bg-white px-3 text-xs"
             />
+            <input
+              id="self-disable-2fa-code"
+              type="text"
+              autoComplete="one-time-code"
+              required
+              value={disableMfaCode}
+              onChange={(e) => setDisableMfaCode(e.target.value)}
+              placeholder="6-digit Authenticator or backup code"
+              className="min-h-[40px] rounded-lg border border-amber-300 bg-white px-3 font-mono text-xs"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="submit"
-              disabled={busy || !disablePassword}
-              className={`min-h-[38px] rounded-lg px-3.5 font-semibold text-white disabled:opacity-40 ${
+              disabled={busy || !disablePassword || !disableMfaCode.trim()}
+              className={`min-h-[40px] rounded-lg px-3.5 font-semibold text-white disabled:opacity-40 ${
                 disablePrompt === "disable" ? "bg-rose-600 hover:bg-rose-700" : "bg-teal-600 hover:bg-teal-700"
               }`}
             >
@@ -334,8 +354,9 @@ export function PersonalTwoFactorCard({ compact = false }: PersonalTwoFactorCard
               onClick={() => {
                 setDisablePrompt(null);
                 setDisablePassword("");
+                setDisableMfaCode("");
               }}
-              className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 font-medium text-slate-700"
+              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 font-medium text-slate-700"
             >
               Cancel
             </button>

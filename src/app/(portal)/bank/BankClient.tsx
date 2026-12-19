@@ -275,6 +275,36 @@ export function BankClient({ role }: { role: UserRole }) {
     void loadOverview();
   }, [loadOverview]);
 
+  // Sync Dynamic Island ?tab=... and hash anchor navigation on /bank
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const applyDeepLink = (searchStr: string, hashStr: string) => {
+      const sp = new URLSearchParams(searchStr);
+      const tab = sp.get("tab");
+      if (tab === "accounts" || tab === "fx") {
+        setSubTab(tab);
+      } else if ((tab === "transfers" || tab === "entities") && isAdmin) {
+        setSubTab(tab);
+      }
+      if (hashStr) {
+        requestAnimationFrame(() => {
+          document.getElementById(hashStr.replace(/^#/, ""))?.scrollIntoView({ behavior: "smooth" });
+        });
+      }
+    };
+
+    applyDeepLink(window.location.search, window.location.hash);
+
+    const onDeepLink = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ pathname?: string; search?: string; hash?: string }>).detail;
+      if (detail?.pathname === "/bank") {
+        applyDeepLink(detail.search ?? "", detail.hash ?? "");
+      }
+    };
+    window.addEventListener("portal:deep-link", onDeepLink);
+    return () => window.removeEventListener("portal:deep-link", onDeepLink);
+  }, [isAdmin]);
+
   const loadAdminLedger = useCallback(async () => {
     if (!isAdmin || !ledgerOpen) return;
     setLedgerBusy(true);
@@ -1069,7 +1099,7 @@ export function BankClient({ role }: { role: UserRole }) {
 
       {/* SUBTAB 1: ACCOUNTS & BALANCES */}
       {subTab === "accounts" ? (
-        <section className="space-y-4">
+        <section id="currency-balances" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900">
               Bank Accounts &amp; Crypto Wallets ({data.accounts.filter((a) => isAdmin && showArchivedAccounts ? true : !a.archived_at).length})
@@ -1272,7 +1302,7 @@ export function BankClient({ role }: { role: UserRole }) {
 
           {/* Ledger Balance Reconciliation Check (Admin) */}
           {isAdmin && data.reconciliation ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div id="bank-reconciliation" className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
               <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
                 <CheckCircle2 className="h-4 w-4 text-teal-600" />
                 Ledger-to-Balance Integrity Verification

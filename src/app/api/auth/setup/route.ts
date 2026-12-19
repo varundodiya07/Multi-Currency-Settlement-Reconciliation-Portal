@@ -5,8 +5,10 @@ import { maskIdNumber } from "@/lib/domain/utr";
 import {
   LOCAL_SESSION_COOKIE,
   createLocalSessionToken,
+  deriveCloudSessionTokenId,
   hasAnyProfiles,
   hashPasswordLocal,
+  recordUserSession,
 } from "@/lib/server/auth";
 import { encryptSensitiveValue } from "@/lib/server/crypto";
 import { handleApiError, jsonNoStore, rateLimitedResponse } from "@/lib/server/http";
@@ -157,7 +159,16 @@ export async function POST(req: NextRequest) {
         });
       });
 
-      const token = createLocalSessionToken(user.id);
+      const jti = crypto.randomUUID();
+      const token = createLocalSessionToken(user.id, 60 * 60 * 12, jti);
+      await recordUserSession({
+        userId: user.id,
+        sessionTokenId: jti,
+        userAgent: req.headers.get("user-agent") ?? "",
+        ipAddress: getClientIp(req),
+        mfaVerified: false,
+        rememberMe: false,
+      });
       const res = jsonNoStore({ user, redirectTo: "/dashboard" }, 201);
       res.cookies.set(LOCAL_SESSION_COOKIE, token, {
         httpOnly: true,
@@ -232,7 +243,21 @@ export async function POST(req: NextRequest) {
     });
 
     const supabase = await createSupabaseServerClient();
-    await supabase.auth.signInWithPassword({ email, password: body.password });
+    const { data: signedIn } = await supabase.auth.signInWithPassword({
+      email,
+      password: body.password,
+    });
+    const cloudTokenId = deriveCloudSessionTokenId(signedIn?.session?.access_token);
+    if (cloudTokenId) {
+      await recordUserSession({
+        userId: created.user.id,
+        sessionTokenId: cloudTokenId,
+        userAgent: req.headers.get("user-agent") ?? "",
+        ipAddress: getClientIp(req),
+        mfaVerified: false,
+        rememberMe: false,
+      });
+    }
 
     return jsonNoStore(
       {

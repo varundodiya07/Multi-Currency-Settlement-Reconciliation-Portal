@@ -18,6 +18,7 @@ const MIGRATIONS = [
   "supabase/migrations/0010_main_admin_profiles_and_auth.sql",
   "supabase/migrations/0011_profile_personal_email.sql",
   "supabase/migrations/0012_user_2fa_governance.sql",
+  "supabase/migrations/0013_sessions_and_security_audit.sql",
 ];
 
 let db: PGlite;
@@ -935,5 +936,32 @@ describe("PostgreSQL Migrations, Acceptance Tests A-D & RLS Enforcement", () => 
       [adminId]
     );
     expect(pRes.rows[0]?.personal_email).toBe("mehul.personal@gmail.com");
+
+    // 14. Migration 0013 user_sessions tracking & least-privilege RLS
+    const adminSessId = crypto.randomUUID();
+    const staffSessId = crypto.randomUUID();
+    await db.query(
+      `INSERT INTO public.user_sessions (id, user_id, session_token_id, user_agent, ip_address, mfa_verified)
+       VALUES ($1, $2, 'tok_admin_1', 'Playwright', '127.0.0.1', true),
+              ($3, $4, 'tok_staff_1', 'Playwright', '127.0.0.1', false)`,
+      [adminSessId, adminId, staffSessId, staffId]
+    );
+
+    // Staff can see only their own session row and cannot mutate directly via SQL
+    const staffSeen = await asActor<{ id: string }>(
+      staff,
+      `SELECT id FROM public.user_sessions ORDER BY created_at`
+    );
+    expect(staffSeen.rows.map((r) => r.id)).toEqual([staffSessId]);
+    await expect(
+      asActor(staff, `DELETE FROM public.user_sessions WHERE id = $1`, [staffSessId])
+    ).rejects.toThrow(/permission denied/i);
+
+    // Admin can inspect all active sessions for security oversight
+    const adminSeen = await asActor<{ id: string }>(
+      admin,
+      `SELECT id FROM public.user_sessions`
+    );
+    expect(adminSeen.rows.length).toBeGreaterThanOrEqual(2);
   });
 });

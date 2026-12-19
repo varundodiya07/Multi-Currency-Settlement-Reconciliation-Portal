@@ -23,6 +23,7 @@ const MIGRATIONS = [
   "supabase/migrations/0010_main_admin_profiles_and_auth.sql",
   "supabase/migrations/0011_profile_personal_email.sql",
   "supabase/migrations/0012_user_2fa_governance.sql",
+  "supabase/migrations/0013_sessions_and_security_audit.sql",
 ];
 
 function getDataDir(): string {

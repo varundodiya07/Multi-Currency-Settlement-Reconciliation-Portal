@@ -15,6 +15,7 @@ import {
   buildTotpUri,
   generateBackupCodes,
   generateTotpSecret,
+  hashOtpValue,
   verifyTotpCode,
 } from "@/lib/server/totp";
 
@@ -296,6 +297,38 @@ export async function POST(req: NextRequest) {
         const passOk = await verifyUserAccountPassword(actor.id, actor.email, pwd);
         if (!passOk) {
           return jsonNoStore({ error: "Invalid account password." }, 401);
+        }
+
+        const row = await getSecurityRow(actor.id);
+        if (row?.totp_enabled && row.totp_secret_encrypted) {
+          const submittedMfa = (body.code || "").trim();
+          if (!submittedMfa) {
+            return jsonNoStore(
+              {
+                error:
+                  "Enter your live 6-digit Google Authenticator code (or a backup code) to verify MFA before disabling.",
+              },
+              400
+            );
+          }
+          let secret = "";
+          try {
+            secret = decryptSensitiveValue(row.totp_secret_encrypted);
+          } catch {
+            return jsonNoStore(
+              { error: "Unable to decrypt existing MFA secret." },
+              500
+            );
+          }
+          const totpMatches = verifyTotpCode(secret, submittedMfa);
+          const hashes = Array.isArray(row.backup_codes_hashes) ? row.backup_codes_hashes : [];
+          const backupMatches = !totpMatches && hashes.includes(hashOtpValue(submittedMfa));
+          if (!totpMatches && !backupMatches) {
+            return jsonNoStore(
+              { error: "Invalid 6-digit Google Authenticator or backup code." },
+              401
+            );
+          }
         }
       }
 

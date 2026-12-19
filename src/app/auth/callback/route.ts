@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
+import { deriveCloudSessionTokenId, recordUserSession } from "@/lib/server/auth";
+import { getClientIp } from "@/lib/server/rate-limit";
 import { createSupabaseAdminClient, createSupabaseServerClient } from "@/lib/server/supabase";
 
 const ALLOWED_OTP_TYPES = new Set<EmailOtpType>([
@@ -67,6 +69,21 @@ export async function GET(req: NextRequest) {
     if (!profile || !profile.is_active) {
       await supabase.auth.signOut();
       return NextResponse.redirect(`${origin}/login?error=account_disabled`);
+    }
+
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const cloudTokenId = deriveCloudSessionTokenId(session?.access_token);
+    if (cloudTokenId) {
+      await recordUserSession({
+        userId: user.id,
+        sessionTokenId: cloudTokenId,
+        userAgent: req.headers.get("user-agent") ?? "",
+        ipAddress: getClientIp(req),
+        mfaVerified: false,
+        rememberMe: false,
+      });
     }
 
     const resolvedTarget =

@@ -24,6 +24,13 @@ import { checkRateLimit, resetRateLimit } from "@/lib/server/rate-limit";
 import { generateProfitPdf } from "@/lib/domain/pdf";
 import { detectSuspiciousTransactions, matchBankStatementLines } from "@/lib/domain/anomaly";
 import { generateBackupCodes, generateTotpCode, generateTotpSecret, hashOtpValue, verifyTotpCode } from "@/lib/server/totp";
+import {
+  clampIslandPosition,
+  computeSubmenuPlacement,
+  getDefaultIslandPosition,
+  getPresetIslandPosition,
+  snapIslandPosition,
+} from "@/lib/client/island-position";
 
 describe("Financial Decimal Arithmetic & Rounding", () => {
   it("computes Acceptance Test A exact numbers at FX 80", () => {
@@ -308,5 +315,38 @@ describe("File Magic Bytes & WhatsApp Redaction", () => {
     expect(() =>
       resolveExportDateRange("custom", { dateFrom: "2026-12-20", dateTo: "2026-12-10" }, "Asia/Kolkata")
     ).toThrow(/later than/);
+  });
+
+  it("clamps, snaps, presets, and places Dynamic Island coordinates within viewport bounds", () => {
+    const viewport = { width: 1280, height: 800 };
+    const island = { width: 520, height: 58 };
+
+    const def = getDefaultIslandPosition(viewport, island);
+    expect(def.x).toBe(380);
+    expect(def.y).toBe(726);
+
+    // Strictly prevents dragging off-screen on all 4 edges
+    const clampedNeg = clampIslandPosition({ x: -120, y: -50 }, viewport, island);
+    expect(clampedNeg).toEqual({ x: 12, y: 12 });
+    const clampedFar = clampIslandPosition({ x: 2000, y: 1500 }, viewport, island);
+    expect(clampedFar).toEqual({ x: 748, y: 730 });
+
+    // Magnetic edge snapping triggers within threshold
+    const leftSnap = snapIslandPosition({ x: 25, y: 300 }, viewport, island);
+    expect(leftSnap.snappedEdge).toBe("left");
+    expect(leftSnap.coords.x).toBe(12);
+
+    const topSnap = snapIslandPosition({ x: 390, y: 20 }, viewport, island);
+    expect(topSnap.snappedEdge).toBe("top-center");
+    expect(topSnap.coords.y).toBe(12);
+
+    const presetRight = getPresetIslandPosition("right", viewport, { width: 64, height: 340 });
+    expect(presetRight.orientation).toBe("vertical");
+    expect(presetRight.coords.x).toBe(1204);
+
+    expect(computeSubmenuPlacement({ x: 12, y: 300 }, viewport, { width: 64, height: 340 }, "vertical")).toBe("right");
+    expect(computeSubmenuPlacement({ x: 1200, y: 300 }, viewport, { width: 64, height: 340 }, "vertical")).toBe("left");
+    expect(computeSubmenuPlacement({ x: 380, y: 720 }, viewport, island, "horizontal")).toBe("above");
+    expect(computeSubmenuPlacement({ x: 380, y: 12 }, viewport, island, "horizontal")).toBe("below");
   });
 });

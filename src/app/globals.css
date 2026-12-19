@@ -61,3 +61,95 @@
     font-variant-numeric: tabular-nums;
   }
 }
+
+/* Liquid Glass Dynamic Island Navigation System */
+.liquid-glass-island {
+  background: linear-gradient(
+    135deg,
+    rgba(11, 19, 36, 0.86) 0%,
+    rgba(15, 31, 61, 0.8) 54%,
+    rgba(13, 66, 65, 0.82) 100%
+  );
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(22px) saturate(185%);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  box-shadow:
+    0 22px 48px -12px rgba(6, 11, 22, 0.52),
+    0 4px 16px -4px rgba(13, 148, 136, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0 rgba(20, 184, 166, 0.22);
+  transition:
+    transform 360ms cubic-bezier(0.22, 1.28, 0.36, 1),
+    box-shadow 260ms ease,
+    border-color 260ms ease;
+}
+
+.liquid-glass-panel {
+  background: linear-gradient(
+    160deg,
+    rgba(11, 19, 36, 0.94) 0%,
+    rgba(15, 27, 51, 0.92) 65%,
+    rgba(12, 51, 53, 0.92) 100%
+  );
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  backdrop-filter: blur(26px) saturate(190%);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow:
+    0 28px 60px -14px rgba(6, 11, 22, 0.65),
+    0 0 0 1px rgba(20, 184, 166, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+html.dark .liquid-glass-island {
+  background: linear-gradient(
+    135deg,
+    rgba(6, 11, 22, 0.9) 0%,
+    rgba(11, 23, 44, 0.86) 54%,
+    rgba(9, 49, 49, 0.86) 100%
+  );
+  border-color: rgba(45, 212, 191, 0.28);
+}
+
+html.dark .liquid-glass-panel {
+  background: linear-gradient(
+    160deg,
+    rgba(6, 11, 22, 0.96) 0%,
+    rgba(11, 21, 41, 0.94) 65%,
+    rgba(8, 43, 45, 0.94) 100%
+  );
+  border-color: rgba(45, 212, 191, 0.3);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .liquid-glass-island {
+    background: #0b1324 !important;
+    border-color: #14b8a6 !important;
+  }
+  .liquid-glass-panel {
+    background: #0f172a !important;
+    border-color: #14b8a6 !important;
+  }
+}
+
+@keyframes island-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.island-panel-animate {
+  animation: island-pop-in 240ms cubic-bezier(0.22, 1.22, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .liquid-glass-island,
+  .island-panel-animate {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

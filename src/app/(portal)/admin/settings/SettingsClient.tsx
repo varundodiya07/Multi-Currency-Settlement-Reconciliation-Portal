@@ -180,6 +180,7 @@ export function SettingsClient({ isMainAdmin }: { isMainAdmin: boolean }) {
   const [totpMsg, setTotpMsg] = useState<string | null>(null);
   const [replaceTotpOpen, setReplaceTotpOpen] = useState(false);
   const [replaceTotpPass, setReplaceTotpPass] = useState("");
+  const [replaceTotpCode, setReplaceTotpCode] = useState("");
 
   const [resetIncludeStaff, setResetIncludeStaff] = useState(false);
   const [resetIncludeCurrencies, setResetIncludeCurrencies] = useState(false);
@@ -581,13 +582,18 @@ export function SettingsClient({ isMainAdmin }: { isMainAdmin: boolean }) {
       const res = await fetch("/api/auth/2fa", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "disable_totp", adminPassword: replaceTotpPass }),
+        body: JSON.stringify({
+          action: "disable_totp",
+          adminPassword: replaceTotpPass,
+          code: replaceTotpCode,
+        }),
       });
       const json = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(json.error || "Failed to remove linked Authenticator App");
       setTotpEnabled(false);
       setTotpBackupCodes([]);
       setReplaceTotpPass("");
+      setReplaceTotpCode("");
       setReplaceTotpOpen(false);
       window.dispatchEvent(new CustomEvent("portal:security-updated"));
 
@@ -1679,7 +1685,7 @@ export function SettingsClient({ isMainAdmin }: { isMainAdmin: boolean }) {
               Remove Linked Authenticator App &amp; Link a New Device
             </p>
             <p className="text-slate-600">
-              Enter your Main Admin Login Password to remove the current Authenticator App or replace it immediately with a new Authenticator setup key.
+              Enter your Main Admin Login Password and current 6-digit Authenticator code (or backup code) to remove or replace the linked Authenticator App.
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -1688,12 +1694,22 @@ export function SettingsClient({ isMainAdmin }: { isMainAdmin: boolean }) {
                 required
                 value={replaceTotpPass}
                 onChange={(e) => setReplaceTotpPass(e.target.value)}
-                placeholder="Enter Main Admin Login Password"
-                className="flex-1 min-w-[200px] min-h-[38px] rounded-lg border border-slate-300 px-3 text-xs"
+                placeholder="Main Admin Login Password"
+                className="flex-1 min-w-[180px] min-h-[38px] rounded-lg border border-slate-300 px-3 text-xs"
+              />
+              <input
+                id="replace-totp-code"
+                type="text"
+                autoComplete="one-time-code"
+                required
+                value={replaceTotpCode}
+                onChange={(e) => setReplaceTotpCode(e.target.value)}
+                placeholder="6-digit Auth / backup code"
+                className="w-48 min-h-[38px] rounded-lg border border-slate-300 px-3 font-mono text-xs"
               />
               <button
                 type="button"
-                disabled={totpBusy || !replaceTotpPass}
+                disabled={totpBusy || !replaceTotpPass || !replaceTotpCode.trim()}
                 onClick={() => replaceOrRemoveTotp("replace")}
                 className="min-h-[38px] rounded-lg bg-teal-600 px-3 font-semibold text-white hover:bg-teal-700 disabled:opacity-40"
               >
@@ -1701,7 +1717,7 @@ export function SettingsClient({ isMainAdmin }: { isMainAdmin: boolean }) {
               </button>
               <button
                 type="button"
-                disabled={totpBusy || !replaceTotpPass}
+                disabled={totpBusy || !replaceTotpPass || !replaceTotpCode.trim()}
                 onClick={() => replaceOrRemoveTotp("remove")}
                 className="min-h-[38px] rounded-lg border border-rose-300 bg-rose-50 px-3 font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-40"
               >

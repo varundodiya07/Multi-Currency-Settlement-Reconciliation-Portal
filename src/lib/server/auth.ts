@@ -46,12 +46,16 @@ export function verifyPasswordLocal(password: string, storedHash: string): boole
   return crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 
-export function createLocalSessionToken(userId: string, ttlSeconds = 60 * 60 * 12): string {
+export function createLocalSessionToken(
+  userId: string,
+  ttlSeconds = 60 * 60 * 12,
+  jti: string = crypto.randomUUID()
+): string {
   const payload = Buffer.from(
     JSON.stringify({
       sub: userId,
       exp: Math.floor(Date.now() / 1000) + ttlSeconds,
-      jti: crypto.randomUUID(),
+      jti,
     }),
     "utf8"
   ).toString("base64url");
@@ -64,7 +68,9 @@ export function createLocalSessionToken(userId: string, ttlSeconds = 60 * 60 * 1
   return `${payload}.${sig}`;
 }
 
-export function verifyLocalSessionToken(token: string | undefined | null): string | null {
+export function verifyLocalSessionTokenPayload(
+  token: string | undefined | null
+): { userId: string; jti: string } | null {
   if (!token) return null;
   const dot = token.indexOf(".");
   if (dot <= 0) return null;
@@ -87,22 +93,111 @@ export function verifyLocalSessionToken(token: string | undefined | null): strin
     const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
       sub?: string;
       exp?: number;
+      jti?: string;
     };
     if (!parsed.sub || !parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) {
       return null;
     }
-    return parsed.sub;
+    return { userId: parsed.sub, jti: parsed.jti || parsed.sub };
   } catch {
     return null;
   }
+}
+
+export function verifyLocalSessionToken(token: string | undefined | null): string | null {
+  return verifyLocalSessionTokenPayload(token)?.userId ?? null;
+}
+
+export function deriveCloudSessionTokenId(accessToken: string | undefined | null): string | null {
+  if (!accessToken) return null;
+  return `sb_${crypto.createHash("sha256").update(accessToken).digest("hex").slice(0, 32)}`;
+}
+
+export async function recordUserSession(params: {
+  userId: string;
+  sessionTokenId: string;
+  userAgent?: string;
+  ipAddress?: string;
+  mfaVerified?: boolean;
+  rememberMe?: boolean;
+}): Promise<void> {
+  const ua = (params.userAgent ?? "").slice(0, 240);
+  const ip = (params.ipAddress ?? "").slice(0, 64);
+  if (isLocalDevDbMode()) {
+    await execServiceQuery(
+      `INSERT INTO public.user_sessions (user_id, session_token_id, user_agent, ip_address, mfa_verified, remember_me)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (session_token_id) DO UPDATE
+       SET last_seen_at = now(), revoked_at = NULL`,
+      [params.userId, params.sessionTokenId, ua, ip, Boolean(params.mfaVerified), Boolean(params.rememberMe)]
+    ).catch(() => undefined);
+    return;
+  }
+
+  const admin = createSupabaseAdminClient();
+  await admin
+    .from("user_sessions")
+    .upsert(
+      {
+        user_id: params.userId,
+        session_token_id: params.sessionTokenId,
+        user_agent: ua,
+        ip_address: ip,
+        mfa_verified: Boolean(params.mfaVerified),
+        remember_me: Boolean(params.rememberMe),
+        last_seen_at: new Date().toISOString(),
+        revoked_at: null,
+      },
+      { onConflict: "session_token_id" }
+    )
+    .then(() => undefined, () => undefined);
+}
+
+export async function getCurrentSessionTokenId(): Promise<string | null> {
+  if (isLocalDevDbMode()) {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(LOCAL_SESSION_COOKIE)?.value;
+    return verifyLocalSessionTokenPayload(token)?.jti ?? null;
+  }
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  return deriveCloudSessionTokenId(session?.access_token);
+}
+
+export async function revokeUserSessionByTokenId(sessionTokenId: string): Promise<void> {
+  if (!sessionTokenId) return;
+  if (isLocalDevDbMode()) {
+    await execServiceQuery(
+      `UPDATE public.user_sessions SET revoked_at = now() WHERE session_token_id = $1 AND revoked_at IS NULL`,
+      [sessionTokenId]
+    ).catch(() => undefined);
+    return;
+  }
+  const admin = createSupabaseAdminClient();
+  await admin
+    .from("user_sessions")
+    .update({ revoked_at: new Date().toISOString() })
+    .eq("session_token_id", sessionTokenId)
+    .is("revoked_at", null)
+    .then(() => undefined, () => undefined);
 }
 
 export async function getSessionUser(): Promise<{ user: SessionUser | null; disabled: boolean }> {
   if (isLocalDevDbMode()) {
     const cookieStore = await cookies();
     const token = cookieStore.get(LOCAL_SESSION_COOKIE)?.value;
-    const userId = verifyLocalSessionToken(token);
-    if (!userId) return { user: null, disabled: false };
+    const parsed = verifyLocalSessionTokenPayload(token);
+    if (!parsed) return { user: null, disabled: false };
+
+    const revRes = await execServiceQuery<{ revoked_at: string | null }>(
+      `SELECT revoked_at FROM public.user_sessions WHERE session_token_id = $1 LIMIT 1`,
+      [parsed.jti]
+    ).catch(() => ({ rows: [] as Array<{ revoked_at: string | null }> }));
+    if (revRes.rows[0]?.revoked_at) {
+      return { user: null, disabled: false };
+    }
 
     const res = await execServiceQuery<{
       id: string;
@@ -115,7 +210,7 @@ export async function getSessionUser(): Promise<{ user: SessionUser | null; disa
     }>(
       `SELECT id, email, full_name, role, is_active, COALESCE(is_main_admin, false) AS is_main_admin, staff_code
        FROM public.profiles WHERE id = $1 LIMIT 1`,
-      [userId]
+      [parsed.userId]
     );
     const row = res.rows[0];
     if (!row) return { user: null, disabled: false };
@@ -158,6 +253,22 @@ export async function getSessionUser(): Promise<{ user: SessionUser | null; disa
   }
   if (!profile.is_active) {
     return { user: null, disabled: true };
+  }
+
+  const {
+    data: { session: cloudSession },
+  } = await supabase.auth.getSession();
+  const cloudTokenId = deriveCloudSessionTokenId(cloudSession?.access_token);
+  if (cloudTokenId) {
+    const { data: revRow } = await admin
+      .from("user_sessions")
+      .select("revoked_at")
+      .eq("session_token_id", cloudTokenId)
+      .single();
+    if (revRow?.revoked_at) {
+      await supabase.auth.signOut();
+      return { user: null, disabled: false };
+    }
   }
 
   return {

@@ -696,10 +696,135 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
       );
     }
 
-    // Check sticky bottom nav at 360px has all 5 Admin tabs
+    // Check sticky mobile bottom bar was completely replaced by Liquid Glass Dynamic Island (5 Admin tabs, zero overflow)
     await expect(
-      adminPage.locator('nav[aria-label="Mobile bottom navigation"] a')
-    ).toHaveCount(5);
+      adminPage.locator('nav[aria-label="Mobile bottom navigation"]')
+    ).toHaveCount(0);
+    const mobileIsland = adminPage.locator('[data-testid="dynamic-island"]');
+    await expect(mobileIsland).toBeVisible();
+    await expect(adminPage.locator('[data-testid="island-drag-handle"]')).toHaveCount(0);
+    for (const tabId of ["dashboard", "bank", "data-entry", "profit", "user"]) {
+      await expect(adminPage.locator(`[data-testid="island-tab-${tabId}"]`)).toBeVisible();
+    }
+    const mobileBox = await mobileIsland.boundingBox();
+    expect(mobileBox).toBeTruthy();
+    expect(mobileBox!.x).toBeGreaterThanOrEqual(0);
+    expect(mobileBox!.x + mobileBox!.width).toBeLessThanOrEqual(360);
+
+    // Expand Data Entry submenu on mobile, close on Escape, and navigate cleanly
+    await adminPage.click('[data-testid="island-tab-data-entry"]');
+    await expect(adminPage.locator('[data-testid="island-submenu"]')).toBeVisible();
+    await expect(adminPage.locator('[data-testid="island-submenu"]')).toContainText("Bulk Import");
+    await adminPage.keyboard.press("Escape");
+    await expect(adminPage.locator('[data-testid="island-submenu"]')).toHaveCount(0);
+
+    // Tablet/Desktop Dynamic Island: drag, boundary clamp, persist across reload, orientation & reset
+    await adminPage.setViewportSize({ width: 1280, height: 800 });
+    const dragHandle = adminPage.locator('[data-testid="island-drag-handle"]');
+    await expect(dragHandle).toBeVisible();
+    await adminPage.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const handleBox = await dragHandle.boundingBox();
+    expect(handleBox).toBeTruthy();
+    const startX = handleBox!.x + handleBox!.width / 2;
+    const startY = handleBox!.y + handleBox!.height / 2;
+    await adminPage.mouse.move(startX, startY);
+    await adminPage.mouse.down();
+    await adminPage.mouse.move(startX - 240, startY - 320, { steps: 8 });
+    await adminPage.mouse.up();
+
+    const movedBox = await adminPage.locator('[data-testid="dynamic-island"]').boundingBox();
+    expect(movedBox).toBeTruthy();
+    expect(movedBox!.y).toBeLessThan(handleBox!.y - 100);
+    expect(movedBox!.x).toBeGreaterThanOrEqual(12);
+
+    // Persisted position survives reload and submenu outside-click closes smoothly
+    await adminPage.reload();
+    const reloadedBox = await adminPage.locator('[data-testid="dynamic-island"]').boundingBox();
+    expect(reloadedBox).toBeTruthy();
+    expect(Math.abs(reloadedBox!.y - movedBox!.y)).toBeLessThanOrEqual(24);
+
+    // Reset back to default bottom-center and verify Position Settings modal, Theme switching & Tablet 768px drag support
+    await adminPage.click('[data-testid="island-tab-user"]');
+    await expect(adminPage.locator('[data-testid="island-submenu"]')).toBeVisible();
+    await adminPage.click('button[role="menuitem"]:has-text("Navigation Position Settings")');
+    const posDialog = adminPage.locator('div[role="dialog"][aria-label="Appearance and Navigation Position Settings"]');
+    await expect(posDialog).toBeVisible();
+    await posDialog.locator('button:has-text("Dark")').click();
+    await expect(adminPage.locator("html")).toHaveClass(/dark/);
+    await posDialog.locator('button:has-text("Light")').click();
+    await expect(adminPage.locator("html")).not.toHaveClass(/dark/);
+    await posDialog.locator('button:has-text("Left Edge")').click();
+    await expect(adminPage.locator('[data-testid="dynamic-island-wrapper"]')).toHaveAttribute("data-orientation", "vertical");
+    await posDialog.locator('button:has-text("Reset to Default")').click();
+    await expect(adminPage.locator('[data-testid="dynamic-island-wrapper"]')).toHaveAttribute("data-orientation", "horizontal");
+    await posDialog.locator('button[aria-label="Close appearance and navigation settings"]').click();
+
+    // Verify Tablet 768px keeps draggable island inside bounds without overflow
+    await adminPage.setViewportSize({ width: 768, height: 1024 });
+    await expect(adminPage.locator('[data-testid="island-drag-handle"]')).toBeVisible();
+    const tabletBox = await adminPage.locator('[data-testid="dynamic-island"]').boundingBox();
+    expect(tabletBox).toBeTruthy();
+    expect(tabletBox!.x).toBeGreaterThanOrEqual(0);
+    expect(tabletBox!.x + tabletBox!.width).toBeLessThanOrEqual(768);
+    await adminPage.setViewportSize({ width: 1280, height: 800 });
+
+    // Verify deep-link route navigation from Dynamic Island submenus (Bank -> Transactions tab & Dashboard -> Record Payout)
+    await adminPage.click('[data-testid="island-tab-bank"]');
+    await adminPage.click('button[role="menuitem"]:has-text("Transactions")');
+    await expect(adminPage).toHaveURL(/\/bank\?tab=transfers/);
+    await expect(adminPage.locator("text=Recent Transfers & Conversions").first()).toBeVisible();
+
+    await adminPage.click('[data-testid="island-tab-dashboard"]');
+    await adminPage.click('button[role="menuitem"]:has-text("Record Payout")');
+    await expect(adminPage).toHaveURL(/\/dashboard\?action=payout/);
+    const deepPayoutModal = adminPage.locator('div[role="dialog"][aria-label="Record Payout"]');
+    await expect(deepPayoutModal).toBeVisible();
+    await deepPayoutModal.locator("button").first().click();
+    await expect(deepPayoutModal).toHaveCount(0);
+
+    // Verify Change Password modal opens with current-password verification & closes cleanly
+    await adminPage.click('[data-testid="island-tab-user"]');
+    await adminPage.click('button[role="menuitem"]:has-text("Change Password")');
+    const pwDialog = adminPage.locator('div[role="dialog"][aria-label="Change Password"]');
+    await expect(pwDialog).toBeVisible();
+    await expect(pwDialog.locator("#change-pw-current")).toBeVisible();
+    await pwDialog.locator('button[aria-label="Close change password dialog"]').click();
+    await expect(pwDialog).toHaveCount(0);
+
+    // Verify Active Sessions, Login History & Outside-Click dismissal
+    await adminPage.click('[data-testid="island-tab-user"]');
+    await expect(adminPage.locator('[data-testid="island-submenu"]')).toBeVisible();
+    await adminPage.mouse.click(20, 20);
+    await expect(adminPage.locator('[data-testid="island-submenu"]')).toHaveCount(0);
+
+    await adminPage.click('[data-testid="island-tab-user"]');
+    await adminPage.click('button[role="menuitem"]:has-text("Active Sessions")');
+    const profileDialog = adminPage.locator('div[role="dialog"][aria-label="Account Profile, Sessions and Security"]');
+    await expect(profileDialog).toBeVisible();
+    await expect(profileDialog).toContainText("Current Session");
+    await profileDialog.locator('button:has-text("Login History")').click();
+    await expect(profileDialog).toContainText(/auth\./);
+    await profileDialog.locator('button[aria-label="Close profile dialog"]').click();
+
+    // Also test Sign Out Confirmation dialog cancels safely without signing out Admin
+    await adminPage.click('[data-testid="island-tab-user"]');
+    await adminPage.click('button[role="menuitem"]:has-text("Sign Out")');
+    const signOutDialog = adminPage.locator('div[role="dialog"][aria-label="Confirm Sign Out"]');
+    await expect(signOutDialog).toBeVisible();
+    await signOutDialog.locator('button:has-text("Stay Signed In")').click();
+    await expect(signOutDialog).toHaveCount(0);
+
+    // Verify Staff Dynamic Island hides Admin items strictly on both Mobile and Desktop
+    await expect(staffPage.locator('[data-testid="island-tab-bank"]')).toBeVisible();
+    await expect(staffPage.locator('[data-testid="island-tab-data-entry"]')).toBeVisible();
+    await expect(staffPage.locator('[data-testid="island-tab-chargeback"]')).toBeVisible();
+    await expect(staffPage.locator('[data-testid="island-tab-dashboard"]')).toHaveCount(0);
+    await expect(staffPage.locator('[data-testid="island-tab-profit"]')).toHaveCount(0);
+    await staffPage.click('[data-testid="island-tab-user"]');
+    await expect(staffPage.locator('[data-testid="island-submenu"]')).toBeVisible();
+    await expect(staffPage.locator('[data-testid="island-submenu"]')).not.toContainText("User Management");
+    await expect(staffPage.locator('[data-testid="island-submenu"]')).not.toContainText("Audit Logs");
+    await staffPage.keyboard.press("Escape");
 
     // 8. Disable Staff & verify immediate session revocation
     await adminPage.setViewportSize({ width: 1440, height: 900 });
@@ -785,9 +910,10 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await adminPage.click('button:has-text("Verify & Enable Authenticator")');
     await expect(adminPage.locator("text=Authenticator App: Linked").first()).toBeVisible();
 
-    // Verify Remove & Replace Linked Authenticator App
+    // Verify Remove & Replace Linked Authenticator App (requires password + live MFA code)
     await adminPage.click('button:has-text("Remove / Replace Authenticator")');
     await adminPage.fill("#replace-totp-pass", "AdminStrongPass#2026");
+    await adminPage.fill("#replace-totp-code", generateTotpCode(initialTotpSecret));
     await adminPage.click('button:has-text("Remove & Link New Authenticator")');
     await expect(secretEl).toBeVisible();
     const totpSecret = (await secretEl.textContent())!.trim();
@@ -883,13 +1009,17 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await staff2faPage.click('button:has-text("Verify Authenticator & Complete Login")');
     await expect(staff2faPage).toHaveURL(/\/data-entry/);
 
-    // Staff opens Account Menu -> Google Auth & 2FA Settings and disables 2FA using their password
+    // Staff opens Account Menu -> Google Auth & 2FA Settings and disables 2FA using password + live TOTP verification
     await staff2faPage.click('aside button[aria-expanded]');
     await staff2faPage.click('button:has-text("Google Auth & 2FA Settings")');
     const staffSecDialog = staff2faPage.locator('div[role="dialog"][aria-label="2FA and Account Security"]');
     await expect(staffSecDialog.locator('[data-testid="self-2fa-status-badge"]')).toContainText("2FA Enabled");
     await staffSecDialog.locator('button:has-text("Disable Google Authenticator")').click();
     await staffSecDialog.locator("#self-disable-2fa-pass").fill("StaffStrongPass#2026");
+    await staffSecDialog.locator("#self-disable-2fa-code").fill("000000");
+    await staffSecDialog.locator('button:has-text("Confirm Disable 2FA")').click();
+    await expect(staffSecDialog.locator('[role="alert"]')).toContainText(/authenticator|backup|invalid/i);
+    await staffSecDialog.locator("#self-disable-2fa-code").fill(generateTotpCode(staffTotpSecret));
     await staffSecDialog.locator('button:has-text("Confirm Disable 2FA")').click();
     await expect(staffSecDialog.locator('[data-testid="self-2fa-status-badge"]')).toContainText("2FA Off (Password Only)");
     await staffSecDialog.locator('button[aria-label="Close security settings"]').click();

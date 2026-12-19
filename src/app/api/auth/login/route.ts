@@ -4,6 +4,8 @@ import { z } from "zod";
 import {
   LOCAL_SESSION_COOKIE,
   createLocalSessionToken,
+  deriveCloudSessionTokenId,
+  recordUserSession,
   verifyPasswordLocal,
 } from "@/lib/server/auth";
 import { decryptSensitiveValue, encryptSensitiveValue } from "@/lib/server/crypto";
@@ -387,7 +389,16 @@ export async function POST(req: NextRequest) {
       ).catch(() => undefined);
 
       const sessionTtlSeconds = body.rememberMe ? 60 * 60 * 24 * 7 : 60 * 60 * 12;
-      const token = createLocalSessionToken(user.id, sessionTtlSeconds);
+      const sessionJti = crypto.randomUUID();
+      const token = createLocalSessionToken(user.id, sessionTtlSeconds, sessionJti);
+      await recordUserSession({
+        userId: user.id,
+        sessionTokenId: sessionJti,
+        userAgent: req.headers.get("user-agent") || "",
+        ipAddress: ip,
+        mfaVerified: Boolean(body.otpCode),
+        rememberMe: Boolean(body.rememberMe),
+      });
       const redirectTo = user.role === "admin" ? "/dashboard" : "/data-entry";
       const response = jsonNoStore({
         user: {
@@ -468,6 +479,17 @@ export async function POST(req: NextRequest) {
       record_type: "profiles",
       record_id: profile.id,
       new_value: { mfa_verified: Boolean(body.otpCode) },
+    });
+
+    const cloudTokenId =
+      deriveCloudSessionTokenId(data.session?.access_token) || `sb_login_${crypto.randomUUID()}`;
+    await recordUserSession({
+      userId: profile.id,
+      sessionTokenId: cloudTokenId,
+      userAgent: req.headers.get("user-agent") || "",
+      ipAddress: ip,
+      mfaVerified: Boolean(body.otpCode),
+      rememberMe: Boolean(body.rememberMe),
     });
 
     const redirectTo = profile.role === "admin" ? "/dashboard" : "/data-entry";

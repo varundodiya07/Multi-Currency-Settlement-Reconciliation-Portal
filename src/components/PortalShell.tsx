@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -22,6 +22,7 @@ import {
   Moon,
   ShieldCheck,
   Trash2,
+  User as UserIcon,
   X,
   CheckCheck,
 } from "lucide-react";
@@ -31,7 +32,15 @@ import {
   type MainAdminApprovalRequestDetail,
 } from "@/lib/client/admin-approval";
 import { useRealtimeSync, type RealtimeStatus } from "@/lib/client/use-realtime";
+import { useIslandPosition } from "@/lib/client/use-island-position";
+import { DynamicIsland } from "@/components/DynamicIsland";
 import { PersonalTwoFactorCard } from "@/components/auth/PersonalTwoFactorCard";
+import {
+  UserSecurityDialogs,
+  type ProfileModalTab,
+  type ThemePreference,
+  type UserDialogKind,
+} from "@/components/auth/UserSecurityDialogs";
 
 interface NavItem {
   href: string;
@@ -110,28 +119,54 @@ export function PortalShell({
   const [accountOpen, setAccountOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
-  // Dark mode persisted in localStorage
+  // Theme preference persisted in localStorage ("light" | "dark" | "system")
+  const [themePreference, setThemePreference] = useState<ThemePreference>("light");
   const [darkMode, setDarkMode] = useState(false);
+
+  const applyResolvedTheme = useCallback((pref: ThemePreference) => {
+    const prefersDark =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches;
+    const isDark = pref === "dark" || (pref === "system" && prefersDark);
+    setDarkMode(isDark);
+    document.documentElement.classList.toggle("dark", isDark);
+  }, []);
+
   useEffect(() => {
     try {
       const saved = localStorage.getItem("portal_theme");
-      const isDark = saved === "dark";
-      setDarkMode(isDark);
-      document.documentElement.classList.toggle("dark", isDark);
+      const pref: ThemePreference =
+        saved === "dark" || saved === "system" ? saved : "light";
+      setThemePreference(pref);
+      applyResolvedTheme(pref);
     } catch {
       // Ignore storage error
     }
-  }, []);
+  }, [applyResolvedTheme]);
+
+  useEffect(() => {
+    if (themePreference !== "system" || typeof window === "undefined") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const listener = () => applyResolvedTheme("system");
+    mq.addEventListener?.("change", listener);
+    return () => mq.removeEventListener?.("change", listener);
+  }, [themePreference, applyResolvedTheme]);
+
+  const setTheme = useCallback(
+    (pref: ThemePreference) => {
+      setThemePreference(pref);
+      applyResolvedTheme(pref);
+      try {
+        localStorage.setItem("portal_theme", pref);
+      } catch {
+        // Ignore storage error
+      }
+    },
+    [applyResolvedTheme]
+  );
 
   const toggleTheme = () => {
-    const next = !darkMode;
-    setDarkMode(next);
-    document.documentElement.classList.toggle("dark", next);
-    try {
-      localStorage.setItem("portal_theme", next ? "dark" : "light");
-    } catch {
-      // Ignore storage error
-    }
+    setTheme(darkMode ? "light" : "dark");
   };
 
   // Notifications Drawer
@@ -142,6 +177,21 @@ export function PortalShell({
 
   // Account Self 2FA Security Modal (Admin & Staff)
   const [secOpen, setSecOpen] = useState(false);
+
+  // Dynamic Island Navigation Position & Account Security Dialogs
+  const islandRef = useRef<HTMLDivElement | null>(null);
+  const positionApi = useIslandPosition(islandRef);
+  const [userDialog, setUserDialog] = useState<UserDialogKind>(null);
+  const [profileTab, setProfileTab] = useState<ProfileModalTab>("overview");
+
+  const openUserDialog = useCallback(
+    (dialog: UserDialogKind, tab: ProfileModalTab = "overview") => {
+      setAccountOpen(false);
+      setProfileTab(tab);
+      setUserDialog(dialog);
+    },
+    []
+  );
 
   // Main Admin Approval Dialog (triggered when Promoted Admin runs a Main-Admin-governed action)
   const [approvalReq, setApprovalReq] = useState<MainAdminApprovalRequestDetail | null>(null);
@@ -337,6 +387,14 @@ export function PortalShell({
               ) : null}
               <button
                 type="button"
+                onClick={() => openUserDialog("profile", "overview")}
+                className="flex w-full min-h-[40px] items-center gap-2.5 rounded-lg px-3 text-xs font-medium text-slate-200 hover:bg-slate-800"
+              >
+                <UserIcon className="h-4 w-4 text-teal-400" />
+                Profile, Sessions &amp; Dock
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setAccountOpen(false);
                   setSecOpen(true);
@@ -349,7 +407,7 @@ export function PortalShell({
               <button
                 type="button"
                 disabled={signingOut}
-                onClick={handleSignOut}
+                onClick={() => openUserDialog("signout")}
                 className="flex w-full min-h-[40px] items-center gap-2.5 rounded-lg px-3 text-xs font-medium text-rose-300 hover:bg-rose-950/60"
               >
                 <LogOut className="h-4 w-4" />
@@ -442,6 +500,14 @@ export function PortalShell({
               ) : null}
               <button
                 type="button"
+                onClick={() => openUserDialog("profile", "overview")}
+                className="flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-800"
+              >
+                <UserIcon className="h-4 w-4 text-teal-600" />
+                Profile, Sessions &amp; Dock
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setAccountOpen(false);
                   setSecOpen(true);
@@ -453,7 +519,7 @@ export function PortalShell({
               </button>
               <button
                 type="button"
-                onClick={handleSignOut}
+                onClick={() => openUserDialog("signout")}
                 className="flex min-h-[44px] items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 text-sm font-semibold text-rose-700"
               >
                 <LogOut className="h-4 w-4" />
@@ -472,37 +538,44 @@ export function PortalShell({
           </div>
         ) : null}
 
-        <main className="flex-1 px-3 py-4 pb-24 sm:px-6 sm:py-6 lg:pb-8 max-w-full min-w-0">
+        <main className="flex-1 px-3 py-4 pb-28 sm:px-6 sm:py-6 lg:pb-28 max-w-full min-w-0">
           {children}
         </main>
       </div>
 
-      {/* Sticky Mobile Bottom Navigation Bar */}
-      <nav
-        aria-label="Mobile bottom navigation"
-        className="fixed bottom-0 inset-x-0 z-40 border-t border-slate-800 bg-[#0B1324] text-slate-200 lg:hidden pb-[env(safe-area-inset-bottom)]"
-      >
-        <div
-          className={`grid ${tabs.length === 5 ? "grid-cols-5" : "grid-cols-3"} items-center`}
-        >
-          {tabs.map((item) => {
-            const Icon = item.icon;
-            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`flex min-h-[56px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium transition-colors ${
-                  active ? "text-teal-400" : "text-slate-400 hover:text-white"
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate max-w-full">{item.label}</span>
-              </Link>
-            );
-          })}
-        </div>
-      </nav>
+      {/* Liquid Glass Dynamic Island Navigation (Replaces legacy mobile bottom bar) */}
+      <DynamicIsland
+        user={user}
+        currentPath={pathname}
+        realtimeStatus={status}
+        unreadCount={unreadCount}
+        islandRef={islandRef}
+        positionApi={positionApi}
+        onOpenDialog={openUserDialog}
+        onOpenTwoFactorModal={() => {
+          setAccountOpen(false);
+          setSecOpen(true);
+        }}
+        onOpenNotifications={() => {
+          setAccountOpen(false);
+          setNotifOpen(true);
+          void loadNotifications();
+        }}
+      />
+
+      {/* User Account, Sessions, Password, Navigation Position & Sign-Out Confirmation Modals */}
+      <UserSecurityDialogs
+        dialog={userDialog}
+        initialProfileTab={profileTab}
+        onClose={() => setUserDialog(null)}
+        user={user}
+        themePreference={themePreference}
+        onThemeChange={setTheme}
+        positionApi={positionApi}
+        signingOut={signingOut}
+        onConfirmSignOut={handleSignOut}
+        onOpenTwoFactorModal={() => setSecOpen(true)}
+      />
 
       {/* Notifications Drawer */}
       {notifOpen ? (

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -356,6 +356,104 @@ export function DashboardClient() {
     return () => window.removeEventListener("portal:realtime-sync", handler);
   }, [loadDashboard, loadPayoutHistory, loadEnterpriseFeeds]);
 
+  const selectedBulkRef = useRef(selectedBulk);
+  selectedBulkRef.current = selectedBulk;
+  const latestDataRef = useRef<DashboardPayload | null>(null);
+  latestDataRef.current = data;
+  const initialDeepLinkAppliedRef = useRef(false);
+
+  const openBulkModal = useCallback((payload: DashboardPayload) => {
+    const curSelected = selectedBulkRef.current;
+    const keys = Object.keys(curSelected).filter((k) => curSelected[k]);
+    const targetKeys =
+      keys.length > 0
+        ? keys
+        : payload.merchant_settlements
+            .filter((m) => Number(m.live_net_pending_payable) > 0)
+            .map((m) => `merchant:${m.entity_id}`);
+    const nextSel: Record<string, boolean> = {};
+    const nextAcc: Record<string, string> = {};
+    const nextAmt: Record<string, string> = {};
+    const nextRef: Record<string, string> = {};
+    let idx = 1;
+    for (const k of targetKeys) {
+      const [rolePart, entId] = k.split(":");
+      const ent =
+        rolePart === "merchant"
+          ? payload.merchant_settlements.find((m) => m.entity_id === entId)
+          : payload.trader_settlements.find((t) => t.entity_id === entId);
+      if (!ent) continue;
+      nextSel[k] = true;
+      const compat = payload.accounts.find(
+        (a) => a.is_active && a.currency_code === ent.currency_code
+      );
+      nextAcc[k] = compat?.id ?? "";
+      nextAmt[k] =
+        Number(ent.live_net_pending_payable) > 0
+          ? ent.live_net_pending_payable
+          : "";
+      nextRef[k] = `BULK-${payload.business_today.replaceAll("-", "")}-${idx++}`;
+    }
+    setSelectedBulk(nextSel);
+    setBulkAccounts(nextAcc);
+    setBulkAmounts(nextAmt);
+    setBulkRefs(nextRef);
+    setBulkError(null);
+    setBulkAutoApprove(false);
+    setBulkOpen(true);
+  }, []);
+
+  const applyDashboardDeepLink = useCallback(
+    (payload: DashboardPayload, searchStr: string, hashStr: string) => {
+      const sp = new URLSearchParams(searchStr);
+      const act = sp.get("action");
+      if (act === "payout") {
+        setPayoutRole("merchant");
+        const first = payload.merchant_settlements[0];
+        setPayoutEntityId(first?.entity_id ?? "");
+        const compatBank = payload.accounts.find(
+          (a) => a.currency_code === first?.currency_code && a.is_active
+        );
+        setPayoutAccountId(compatBank?.id ?? "");
+        setPayoutAmount("");
+        setPayoutRef("");
+        setPayoutPaidAt(localDateTimeInputValue());
+        setPayoutNotes("");
+        setPayoutError(null);
+        setPayoutIdempKey(crypto.randomUUID());
+        setPayoutOpen(true);
+      } else if (act === "bulk") {
+        openBulkModal(payload);
+      }
+      if (hashStr) {
+        requestAnimationFrame(() => {
+          document.getElementById(hashStr.replace(/^#/, ""))?.scrollIntoView({ behavior: "smooth" });
+        });
+      }
+    },
+    [openBulkModal]
+  );
+
+  // Sync initial deep-link once when data arrives
+  useEffect(() => {
+    if (!data || initialDeepLinkAppliedRef.current || typeof window === "undefined") return;
+    initialDeepLinkAppliedRef.current = true;
+    applyDashboardDeepLink(data, window.location.search, window.location.hash);
+  }, [data, applyDashboardDeepLink]);
+
+  // Listen for subsequent Dynamic Island deep-links while on /dashboard
+  useEffect(() => {
+    const onDeepLink = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ pathname?: string; search?: string; hash?: string }>).detail;
+      const curData = latestDataRef.current;
+      if (detail?.pathname === "/dashboard" && curData) {
+        applyDashboardDeepLink(curData, detail.search ?? "", detail.hash ?? "");
+      }
+    };
+    window.addEventListener("portal:deep-link", onDeepLink);
+    return () => window.removeEventListener("portal:deep-link", onDeepLink);
+  }, [applyDashboardDeepLink]);
+
   const periodLabel = useMemo(() => {
     if (!dateFrom && !dateTo) return "All Time Activity · Live Outstanding Balances";
     return `${dateFrom || "Start"} to ${dateTo || "Today"} · Live Outstanding Balances`;
@@ -567,45 +665,7 @@ export function DashboardClient() {
           </button>
           <button
             type="button"
-            onClick={() => {
-              const keys = Object.keys(selectedBulk).filter((k) => selectedBulk[k]);
-              const targetKeys =
-                keys.length > 0
-                  ? keys
-                  : data.merchant_settlements
-                      .filter((m) => Number(m.live_net_pending_payable) > 0)
-                      .map((m) => `merchant:${m.entity_id}`);
-              const nextSel: Record<string, boolean> = {};
-              const nextAcc: Record<string, string> = {};
-              const nextAmt: Record<string, string> = {};
-              const nextRef: Record<string, string> = {};
-              let idx = 1;
-              for (const k of targetKeys) {
-                const [rolePart, entId] = k.split(":");
-                const ent =
-                  rolePart === "merchant"
-                    ? data.merchant_settlements.find((m) => m.entity_id === entId)
-                    : data.trader_settlements.find((t) => t.entity_id === entId);
-                if (!ent) continue;
-                nextSel[k] = true;
-                const compat = data.accounts.find(
-                  (a) => a.is_active && a.currency_code === ent.currency_code
-                );
-                nextAcc[k] = compat?.id ?? "";
-                nextAmt[k] =
-                  Number(ent.live_net_pending_payable) > 0
-                    ? ent.live_net_pending_payable
-                    : "";
-                nextRef[k] = `BULK-${data.business_today.replaceAll("-", "")}-${idx++}`;
-              }
-              setSelectedBulk(nextSel);
-              setBulkAccounts(nextAcc);
-              setBulkAmounts(nextAmt);
-              setBulkRefs(nextRef);
-              setBulkError(null);
-              setBulkAutoApprove(false);
-              setBulkOpen(true);
-            }}
+            onClick={() => openBulkModal(data)}
             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white shadow-xs hover:bg-slate-800"
           >
             <Layers className="h-4 w-4 text-teal-300" />
@@ -878,7 +938,7 @@ export function DashboardClient() {
       </section>
 
       {/* Merchant & Trader Settlement Ledgers */}
-      <section className="rounded-xl border border-slate-200 bg-white shadow-xs">
+      <section id="settlement-tables" className="rounded-xl border border-slate-200 bg-white shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
           <div className="flex items-center gap-2">
             <button

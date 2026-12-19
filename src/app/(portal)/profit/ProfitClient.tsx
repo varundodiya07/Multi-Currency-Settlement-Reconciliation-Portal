@@ -123,6 +123,35 @@ export function ProfitClient() {
     return () => window.removeEventListener("portal:realtime-sync", handler);
   }, [loadReport]);
 
+  // Sync Dynamic Island ?group=... and hash anchor navigation on /profit
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const validGroups = new Set(["transactions", "daily", "monthly", "currency", "merchant", "trader"]);
+    const applyDeepLink = (searchStr: string, hashStr: string) => {
+      const sp = new URLSearchParams(searchStr);
+      const grp = sp.get("group");
+      if (grp && validGroups.has(grp)) {
+        setGroupMode(grp as GroupingMode);
+      }
+      if (hashStr) {
+        requestAnimationFrame(() => {
+          document.getElementById(hashStr.replace(/^#/, ""))?.scrollIntoView({ behavior: "smooth" });
+        });
+      }
+    };
+
+    applyDeepLink(window.location.search, window.location.hash);
+
+    const onDeepLink = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ pathname?: string; search?: string; hash?: string }>).detail;
+      if (detail?.pathname === "/profit") {
+        applyDeepLink(detail.search ?? "", detail.hash ?? "");
+      }
+    };
+    window.addEventListener("portal:deep-link", onDeepLink);
+    return () => window.removeEventListener("portal:deep-link", onDeepLink);
+  }, []);
+
   // Scheduled Reports state
   const [schedules, setSchedules] = useState<
     Array<{
@@ -401,6 +430,7 @@ export function ProfitClient() {
 
       {error ? <ErrorBanner message={error} onRetry={loadReport} /> : null}
 
+      <div id="analytics-table">
       {groupMode === "transactions" ? (
         data.rows.length === 0 ? (
           <EmptyState
@@ -552,9 +582,10 @@ export function ProfitClient() {
           </div>
         </div>
       )}
+      </div>
 
       {/* Scheduled Reports Center (Add, Run Now, Archive, Recover, Delete) */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+      <section id="scheduled-reports" className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div>
             <h2 className="inline-flex items-center gap-2 text-sm font-bold text-slate-900">

@@ -5,6 +5,7 @@ import {
   LOCAL_SESSION_COOKIE,
   createLocalSessionToken,
   hashPasswordLocal,
+  recordUserSession,
 } from "@/lib/server/auth";
 import { handleApiError, jsonNoStore, rateLimitedResponse } from "@/lib/server/http";
 import { execServiceQuery } from "@/lib/server/local-pg";
@@ -174,7 +175,16 @@ export async function POST(req: NextRequest) {
       ]
     );
 
-    const sessionToken = createLocalSessionToken(row.id);
+    const jti = crypto.randomUUID();
+    const sessionToken = createLocalSessionToken(row.id, 60 * 60 * 12, jti);
+    await recordUserSession({
+      userId: row.id,
+      sessionTokenId: jti,
+      userAgent: req.headers.get("user-agent") ?? "",
+      ipAddress: getClientIp(req),
+      mfaVerified: false,
+      rememberMe: false,
+    });
     const redirectTo = row.role === "admin" ? "/dashboard" : "/data-entry";
     const response = jsonNoStore({
       user: {

@@ -610,7 +610,7 @@ export function StaffAdminClient({
       {loading ? (
         <LoadingPanel label="Loading team accounts..." />
       ) : (
-        <section className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+        <section id="governance-roles" className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
           <div className="divide-y divide-slate-200">
             {users.map((u) => {
               const canEditRow = u.is_main_admin ? currentUserIsMainAdmin && u.id === currentUserId : true;
