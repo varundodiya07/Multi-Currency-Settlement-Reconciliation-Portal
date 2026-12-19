@@ -56,7 +56,7 @@ export function generateTotpCode(secret: string, timestampMs = Date.now(), stepS
   return String(codeInt % 1_000_000).padStart(6, "0");
 }
 
-export function verifyTotpCode(secret: string, token: string, windowSteps = 1): boolean {
+export function verifyTotpCode(secret: string, token: string, windowSteps = 2): boolean {
   const clean = token.replace(/\s+/g, "").trim();
   if (!/^\d{6}$/.test(clean)) return false;
 

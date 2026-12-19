@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react";
 import { AuthBackdropShell } from "@/components/auth/AuthBackdropShell";
+import { TotpQrCard } from "@/components/auth/TotpQrCard";
 
 const REMEMBER_EMAIL_KEY = "settlement_remembered_email";
 
@@ -298,41 +299,38 @@ export function LoginFormClient({ initialError }: { initialError?: string }) {
               <input
                 id="login-2fa"
                 type="text"
-                inputMode="numeric"
+                autoComplete="one-time-code"
                 required
                 value={otpCode}
                 onChange={(e) => setOtpCode(e.target.value)}
                 placeholder="Enter 6-digit Authenticator code (or backup code)"
                 className="w-full min-h-[44px] rounded-xl border border-blue-300 bg-white px-3 text-sm font-mono focus:border-[#0B3AE6] focus:outline-none"
               />
+              <p className="text-[11px] text-slate-600">
+                Open Google Authenticator or enter one of your saved 10-character backup codes.
+              </p>
             </div>
           ) : null}
 
           {enrollData ? (
-            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 space-y-2 text-xs">
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 space-y-2.5 text-xs">
               <div className="flex items-center gap-1.5 font-bold text-amber-950">
                 <ShieldCheck className="h-4 w-4 text-amber-700" />
                 Link Your Personal Authenticator App to Login
               </div>
               <p className="text-amber-900">
-                Administrators must link their own Authenticator App before logging in. Add this key to Google Authenticator / Authy, then enter the live 6-digit code:
+                Scan the QR code below with Google Authenticator / Authy (or copy the manual key), then enter the live 6-digit code:
               </p>
-              <code
-                data-testid="login-enroll-secret"
-                className="block break-all rounded-lg border border-amber-200 bg-white px-2.5 py-2 font-mono text-xs font-bold text-slate-900"
-              >
-                {enrollData.secret}
-              </code>
-              <a
-                href={enrollData.otpauthUri}
-                className="inline-block font-semibold text-[#0B3AE6] hover:underline"
-              >
-                Open in Authenticator App
-              </a>
+              <TotpQrCard
+                secret={enrollData.secret}
+                otpauthUri={enrollData.otpauthUri}
+                secretTestId="login-enroll-secret"
+              />
               <input
                 id="login-enroll-2fa"
                 type="text"
                 inputMode="numeric"
+                autoComplete="one-time-code"
                 pattern="[0-9]{6}"
                 minLength={6}
                 maxLength={6}

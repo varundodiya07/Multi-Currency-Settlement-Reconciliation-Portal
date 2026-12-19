@@ -66,11 +66,20 @@ async function beginAdminEnrollment(user: { id: string; email: string }): Promis
   otpauthUri: string;
 }> {
   const existing = await getSecurityRow(user.id);
-  const secret = existing?.totp_secret_encrypted
-    ? decryptSensitiveValue(existing.totp_secret_encrypted)
-    : generateTotpSecret();
-  const encrypted = existing?.totp_secret_encrypted ?? encryptSensitiveValue(secret);
-  const otpauthUri = buildTotpUri(secret, user.email);
+  let secret: string | null = null;
+  if (existing?.totp_secret_encrypted) {
+    try {
+      secret = decryptSensitiveValue(existing.totp_secret_encrypted);
+    } catch {
+      secret = null;
+    }
+  }
+  const resolvedSecret = secret ?? generateTotpSecret();
+  const encrypted =
+    secret && existing?.totp_secret_encrypted
+      ? existing.totp_secret_encrypted
+      : encryptSensitiveValue(resolvedSecret);
+  const otpauthUri = buildTotpUri(resolvedSecret, user.email);
 
   const rawChallenge = crypto.randomBytes(24).toString("base64url");
   const challengeHash = sha256(rawChallenge);
@@ -93,24 +102,30 @@ async function beginAdminEnrollment(user: { id: string; email: string }): Promis
     );
   } else {
     const admin = createSupabaseAdminClient();
-    await admin.from("user_security").upsert({
+    const { error: secErr } = await admin.from("user_security").upsert({
       user_id: user.id,
       totp_secret_encrypted: encrypted,
       totp_enabled: false,
       updated_at: new Date().toISOString(),
     });
-    await admin.from("auth_otp_challenges").insert({
+    if (secErr) {
+      throw new Error(`Failed to initialize 2FA setup: ${secErr.message}`);
+    }
+    const { error: chalErr } = await admin.from("auth_otp_challenges").insert({
       user_id: user.id,
       purpose: "admin_login_enroll",
       code_hash: challengeHash,
       expires_at: expiresAt,
     });
+    if (chalErr) {
+      throw new Error(`Failed to create Authenticator enrollment challenge: ${chalErr.message}`);
+    }
   }
 
   return {
     requiresAdminTotpEnrollment: true,
     challengeId: rawChallenge,
-    secret,
+    secret: resolvedSecret,
     otpauthUri,
   };
 }
@@ -126,7 +141,15 @@ async function completeAdminEnrollment(
     return { ok: false, error: "Authenticator setup session expired. Please sign in again." };
   }
 
-  const secret = decryptSensitiveValue(sec.totp_secret_encrypted);
+  let secret = "";
+  try {
+    secret = decryptSensitiveValue(sec.totp_secret_encrypted);
+  } catch {
+    return {
+      ok: false,
+      error: "Authenticator setup key could not be decrypted. Please sign in again to generate a fresh QR code.",
+    };
+  }
   if (!verifyTotpCode(secret, otpCode)) {
     return { ok: false, error: "Invalid 6-digit code from your Authenticator App." };
   }
@@ -174,13 +197,16 @@ async function completeAdminEnrollment(
   if (!data?.[0]?.id) {
     return { ok: false, error: "Enrollment session expired. Please submit email & password again." };
   }
-  await admin
+  const { error: chUpdErr } = await admin
     .from("auth_otp_challenges")
     .update({ consumed_at: new Date().toISOString() })
     .eq("id", data[0].id);
+  if (chUpdErr) {
+    return { ok: false, error: chUpdErr.message };
+  }
 
   const { plain, hashes } = generateBackupCodes(8);
-  await admin
+  const { error: secUpdErr } = await admin
     .from("user_security")
     .update({
       totp_enabled: true,
@@ -188,6 +214,9 @@ async function completeAdminEnrollment(
       updated_at: new Date().toISOString(),
     })
     .eq("user_id", user.id);
+  if (secUpdErr) {
+    return { ok: false, error: `Failed to save Authenticator link: ${secUpdErr.message}` };
+  }
 
   await admin.from("audit_events").insert({
     actor_id: user.id,
@@ -235,7 +264,17 @@ async function verifyUserSecondFactor(
     return { ok: false, requiresTwoFactor: true };
   }
 
-  const secret = decryptSensitiveValue(sec.totp_secret_encrypted);
+  let secret = "";
+  try {
+    secret = decryptSensitiveValue(sec.totp_secret_encrypted);
+  } catch {
+    return {
+      ok: false,
+      requiresTwoFactor: true,
+      error:
+        "Stored Authenticator secret cannot be decrypted (verify server KYC_ENCRYPTION_KEY or reset your 2FA entry in Supabase).",
+    };
+  }
   if (verifyTotpCode(secret, otpCode)) {
     return { ok: true };
   }

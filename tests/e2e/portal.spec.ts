@@ -777,6 +777,7 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
 
     const secretEl = adminPage.locator('[data-testid="danger-totp-secret"]');
     await expect(secretEl).toBeVisible();
+    await expect(adminPage.locator('svg[aria-label="Authenticator QR Code"]')).toBeVisible();
     const initialTotpSecret = (await secretEl.textContent())!.trim();
     expect(initialTotpSecret.length).toBeGreaterThanOrEqual(16);
 
@@ -878,6 +879,7 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await promoPage.click('button:has-text("Sign In")');
     const enrollSecretEl = promoPage.locator('[data-testid="login-enroll-secret"]');
     await expect(enrollSecretEl).toBeVisible();
+    await expect(promoPage.locator('svg[aria-label="Authenticator QR Code"]')).toBeVisible();
     const promoTotpSecret = (await enrollSecretEl.textContent())!.trim();
     expect(promoTotpSecret).not.toBe(totpSecret);
     await promoPage.fill("#login-enroll-2fa", generateTotpCode(promoTotpSecret));

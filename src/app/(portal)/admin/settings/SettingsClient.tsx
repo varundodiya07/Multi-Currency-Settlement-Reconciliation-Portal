@@ -28,6 +28,7 @@ import {
   todayBusinessDate,
 } from "@/lib/domain/time";
 import { adminFetch } from "@/lib/client/admin-approval";
+import { TotpQrCard } from "@/components/auth/TotpQrCard";
 
 const EXPORT_MODULES = [
   { key: "transactions", label: "Transactions Ledger (UTR, Fees, Profit)" },
@@ -1739,24 +1740,13 @@ export function SettingsClient({ isMainAdmin }: { isMainAdmin: boolean }) {
               </button>
             </div>
             <p className="text-slate-600">
-              Add this setup key to your Authenticator app (Time-based / 6-digit / 30s), then enter the generated 6-digit code below to activate wipe protection:
+              Scan this QR code or copy the setup key in your Authenticator app (Time-based / 6-digit / 30s), then enter the generated 6-digit code below to activate wipe protection:
             </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <code
-                data-testid="danger-totp-secret"
-                className="flex-1 break-all rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs font-bold text-slate-900"
-              >
-                {totpSecret}
-              </code>
-              {totpUri ? (
-                <a
-                  href={totpUri}
-                  className="inline-flex min-h-[38px] items-center rounded-lg border border-teal-300 bg-teal-50 px-3 text-xs font-semibold text-teal-800 hover:bg-teal-100"
-                >
-                  Open in Authenticator App
-                </a>
-              ) : null}
-            </div>
+            <TotpQrCard
+              secret={totpSecret}
+              otpauthUri={totpUri}
+              secretTestId="danger-totp-secret"
+            />
             <div className="flex flex-wrap items-center gap-2">
               <input
                 id="danger-totp-code"
