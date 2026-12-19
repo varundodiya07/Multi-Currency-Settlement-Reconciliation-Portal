@@ -3,6 +3,7 @@ import { z } from "zod";
 import { maskIdNumber } from "@/lib/domain/utr";
 import {
   assertMainAdminOrSensitiveApproval,
+  isMainAdminTotpEnabled,
   readMasterPinHash,
   requireAdmin,
   verifyMainAdminTotpCode,
@@ -53,10 +54,13 @@ async function verifyMainAdminThreeFactors(
   body: { adminPassword?: string; masterResetPin?: string; authenticatorCode?: string },
   actionLabel: string
 ): Promise<Response | null> {
-  if (!body.adminPassword || !body.masterResetPin || !body.authenticatorCode) {
+  const mainTotpRequired = await isMainAdminTotpEnabled();
+  if (!body.adminPassword || !body.masterResetPin || (mainTotpRequired && !body.authenticatorCode)) {
     return jsonNoStore(
       {
-        error: `${actionLabel} requires Main Admin Password, 10-Digit Master PIN, and 6-Digit Authenticator App code.`,
+        error: mainTotpRequired
+          ? `${actionLabel} requires Main Admin Password, 10-Digit Master PIN, and 6-Digit Authenticator App code.`
+          : `${actionLabel} requires Main Admin Password and 10-Digit Master PIN.`,
       },
       400
     );
@@ -69,9 +73,11 @@ async function verifyMainAdminThreeFactors(
   if (!masterHash || !verifyPasswordLocal(body.masterResetPin.trim(), masterHash)) {
     return jsonNoStore({ error: "Invalid 10-Digit Master Security PIN." }, 401);
   }
-  const totpRes = await verifyMainAdminTotpCode(body.authenticatorCode);
-  if (!totpRes.ok) {
-    return jsonNoStore({ error: totpRes.error || "Invalid Main Admin Authenticator code." }, 401);
+  if (mainTotpRequired) {
+    const totpRes = await verifyMainAdminTotpCode(body.authenticatorCode || "");
+    if (!totpRes.ok) {
+      return jsonNoStore({ error: totpRes.error || "Invalid Main Admin Authenticator code." }, 401);
+    }
   }
   return null;
 }

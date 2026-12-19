@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import {
+  AuthError,
   requireAuthenticatedUser,
   verifyUserAccountPassword,
 } from "@/lib/server/auth";
@@ -21,15 +22,76 @@ const ActionSchema = z.object({
   action: z.enum([
     "begin_totp",
     "confirm_totp",
+    "enforce_totp",
     "disable_totp",
-    "toggle_email_otp",
     "regenerate_backup_codes",
   ]),
   code: z.string().optional(),
+  currentPassword: z.string().optional(),
   adminPassword: z.string().optional(),
-  emailOtpEnabled: z.boolean().optional(),
   targetUserId: z.string().uuid().optional(),
 });
+
+type TargetProfile = {
+  id: string;
+  email: string;
+  role: "admin" | "staff";
+  is_main_admin: boolean;
+};
+
+async function resolveTargetProfile(
+  actor: { id: string; email: string; role: "admin" | "staff"; isMainAdmin: boolean },
+  targetUserId?: string
+): Promise<TargetProfile> {
+  if (!targetUserId || targetUserId === actor.id) {
+    return {
+      id: actor.id,
+      email: actor.email,
+      role: actor.role,
+      is_main_admin: actor.isMainAdmin,
+    };
+  }
+
+  if (actor.role !== "admin") {
+    throw new AuthError("Forbidden: Only Administrators can manage another user's 2FA settings", 403);
+  }
+
+  let target: TargetProfile | null = null;
+  if (isLocalDevDbMode()) {
+    const res = await execServiceQuery<TargetProfile>(
+      `SELECT id, email, role, COALESCE(is_main_admin, false) AS is_main_admin
+       FROM public.profiles WHERE id = $1 LIMIT 1`,
+      [targetUserId]
+    );
+    target = res.rows[0] ?? null;
+  } else {
+    const admin = createSupabaseAdminClient();
+    const { data, error } = await admin
+      .from("profiles")
+      .select("id, email, role, is_main_admin")
+      .eq("id", targetUserId)
+      .single();
+    if (!error && data) {
+      target = {
+        id: String(data.id),
+        email: String(data.email),
+        role: data.role as "admin" | "staff",
+        is_main_admin: Boolean(data.is_main_admin),
+      };
+    }
+  }
+
+  if (!target) {
+    throw new AuthError("Target user not found", 404);
+  }
+  if (target.is_main_admin) {
+    throw new AuthError("Forbidden: Only Main Admin can manage the Main Admin's 2FA settings", 403);
+  }
+  if (target.role === "admin" && !actor.isMainAdmin) {
+    throw new AuthError("Forbidden: Only Main Admin can manage another Administrator's 2FA settings", 403);
+  }
+  return target;
+}
 
 async function getSecurityRow(userId: string) {
   if (isLocalDevDbMode()) {
@@ -37,10 +99,10 @@ async function getSecurityRow(userId: string) {
       user_id: string;
       totp_secret_encrypted: string | null;
       totp_enabled: boolean;
+      totp_enforced: boolean;
       backup_codes_hashes: string[];
-      email_otp_enabled: boolean;
     }>(
-      `SELECT user_id, totp_secret_encrypted, totp_enabled, backup_codes_hashes, email_otp_enabled
+      `SELECT user_id, totp_secret_encrypted, totp_enabled, COALESCE(totp_enforced, false) AS totp_enforced, backup_codes_hashes
        FROM public.user_security WHERE user_id = $1 LIMIT 1`,
       [userId]
     );
@@ -50,20 +112,23 @@ async function getSecurityRow(userId: string) {
   const admin = createSupabaseAdminClient();
   const { data } = await admin
     .from("user_security")
-    .select("user_id, totp_secret_encrypted, totp_enabled, backup_codes_hashes, email_otp_enabled")
+    .select("user_id, totp_secret_encrypted, totp_enabled, totp_enforced, backup_codes_hashes")
     .eq("user_id", userId)
     .single();
   return data ?? null;
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const actor = await requireAuthenticatedUser();
-    const row = await getSecurityRow(actor.id);
+    const targetParam = req.nextUrl.searchParams.get("targetUserId")?.trim() || undefined;
+    const target = await resolveTargetProfile(actor, targetParam);
+    const row = await getSecurityRow(target.id);
     const hashes = Array.isArray(row?.backup_codes_hashes) ? row.backup_codes_hashes : [];
     return jsonNoStore({
+      targetUserId: target.id,
       totpEnabled: Boolean(row?.totp_enabled),
-      emailOtpEnabled: Boolean(row?.email_otp_enabled),
+      totpEnforced: Boolean(row?.totp_enforced),
       hasPendingSecret: Boolean(row?.totp_secret_encrypted && !row?.totp_enabled),
       backupCodesRemaining: hashes.length,
     });
@@ -76,19 +141,13 @@ export async function POST(req: NextRequest) {
   try {
     const actor = await requireAuthenticatedUser();
     const body = ActionSchema.parse(await req.json());
-
-    if (body.targetUserId && body.targetUserId !== actor.id && !actor.isMainAdmin) {
-      return jsonNoStore(
-        { error: "Forbidden: Only Main Admin can manage other users' 2FA" },
-        403
-      );
-    }
-    const targetId = body.targetUserId && actor.isMainAdmin ? body.targetUserId : actor.id;
+    const target = await resolveTargetProfile(actor, body.targetUserId);
+    const isSelf = target.id === actor.id;
 
     if (body.action === "begin_totp") {
       const secret = generateTotpSecret();
       const encrypted = encryptSensitiveValue(secret);
-      const otpauthUri = buildTotpUri(secret, actor.email);
+      const otpauthUri = buildTotpUri(secret, target.email);
 
       if (isLocalDevDbMode()) {
         await execServiceQuery(
@@ -98,27 +157,36 @@ export async function POST(req: NextRequest) {
            SET totp_secret_encrypted = EXCLUDED.totp_secret_encrypted,
                totp_enabled = false,
                updated_at = now()`,
-          [actor.id, encrypted]
+          [target.id, encrypted]
         );
       } else {
         const admin = createSupabaseAdminClient();
-        await admin.from("user_security").upsert({
-          user_id: actor.id,
+        const { error } = await admin.from("user_security").upsert({
+          user_id: target.id,
           totp_secret_encrypted: encrypted,
           totp_enabled: false,
           updated_at: new Date().toISOString(),
         });
+        if (error) throw new Error(error.message);
       }
 
-      return jsonNoStore({ secret, otpauthUri });
+      return jsonNoStore({ secret, otpauthUri, targetUserId: target.id });
     }
 
     if (body.action === "confirm_totp") {
-      const row = await getSecurityRow(actor.id);
+      const row = await getSecurityRow(target.id);
       if (!row?.totp_secret_encrypted) {
-        return jsonNoStore({ error: "Start 2FA setup first before verifying" }, 400);
+        return jsonNoStore({ error: "Start Google Authenticator setup first before verifying" }, 400);
       }
-      const secret = decryptSensitiveValue(row.totp_secret_encrypted);
+      let secret = "";
+      try {
+        secret = decryptSensitiveValue(row.totp_secret_encrypted);
+      } catch {
+        return jsonNoStore(
+          { error: "Unable to decrypt setup key. Start Google Authenticator setup again." },
+          400
+        );
+      }
       if (!verifyTotpCode(secret, body.code || "")) {
         return jsonNoStore({ error: "Invalid 6-digit authenticator code" }, 400);
       }
@@ -128,33 +196,75 @@ export async function POST(req: NextRequest) {
       if (isLocalDevDbMode()) {
         await execServiceQuery(
           `UPDATE public.user_security
-           SET totp_enabled = true, backup_codes_hashes = $1::jsonb, updated_at = now()
+           SET totp_enabled = true, totp_enforced = false, backup_codes_hashes = $1::jsonb, updated_at = now()
            WHERE user_id = $2`,
-          [JSON.stringify(hashes), actor.id]
+          [JSON.stringify(hashes), target.id]
         );
       } else {
         const admin = createSupabaseAdminClient();
-        await admin
+        const { error } = await admin
           .from("user_security")
           .update({
             totp_enabled: true,
+            totp_enforced: false,
             backup_codes_hashes: hashes,
             updated_at: new Date().toISOString(),
           })
-          .eq("user_id", actor.id);
+          .eq("user_id", target.id);
+        if (error) throw new Error(error.message);
       }
 
-      await writeSystemAudit(actor, "auth.2fa_enabled", "profiles", actor.id, null, {
-        email: actor.email,
+      await writeSystemAudit(actor, "auth.2fa_enabled", "profiles", target.id, null, {
+        email: target.email,
+        configured_by_admin: !isSelf,
       });
 
-      return jsonNoStore({ totpEnabled: true, backupCodes: plain });
+      return jsonNoStore({
+        totpEnabled: true,
+        totpEnforced: false,
+        backupCodes: plain,
+        targetUserId: target.id,
+      });
+    }
+
+    if (body.action === "enforce_totp") {
+      if (isSelf) {
+        return jsonNoStore({ error: "Use setup & QR verification to enable your own 2FA." }, 400);
+      }
+
+      if (isLocalDevDbMode()) {
+        await execServiceQuery(
+          `INSERT INTO public.user_security (user_id, totp_enforced, updated_at)
+           VALUES ($1, true, now())
+           ON CONFLICT (user_id) DO UPDATE
+           SET totp_enforced = true, updated_at = now()`,
+          [target.id]
+        );
+      } else {
+        const admin = createSupabaseAdminClient();
+        const { error } = await admin.from("user_security").upsert({
+          user_id: target.id,
+          totp_enforced: true,
+          updated_at: new Date().toISOString(),
+        });
+        if (error) throw new Error(error.message);
+      }
+
+      await writeSystemAudit(actor, "auth.2fa_enforced", "profiles", target.id, null, {
+        email: target.email,
+        enforced_by: actor.email,
+      });
+
+      return jsonNoStore({ totpEnforced: true, targetUserId: target.id });
     }
 
     if (body.action === "regenerate_backup_codes") {
+      if (!isSelf) {
+        return jsonNoStore({ error: "Only the account owner can regenerate backup codes." }, 403);
+      }
       const row = await getSecurityRow(actor.id);
       if (!row?.totp_enabled) {
-        return jsonNoStore({ error: "Enable TOTP 2FA first" }, 400);
+        return jsonNoStore({ error: "Enable Google Authenticator 2FA first" }, 400);
       }
       const { plain, hashes } = generateBackupCodes(8);
       if (isLocalDevDbMode()) {
@@ -164,69 +274,61 @@ export async function POST(req: NextRequest) {
         );
       } else {
         const admin = createSupabaseAdminClient();
-        await admin
+        const { error } = await admin
           .from("user_security")
           .update({ backup_codes_hashes: hashes, updated_at: new Date().toISOString() })
           .eq("user_id", actor.id);
+        if (error) throw new Error(error.message);
       }
       await writeSystemAudit(actor, "auth.2fa_backup_regenerated", "profiles", actor.id, null, null);
       return jsonNoStore({ backupCodes: plain });
     }
 
     if (body.action === "disable_totp") {
-      if (targetId === actor.id && body.adminPassword !== undefined) {
-        const passOk = await verifyUserAccountPassword(actor.id, actor.email, body.adminPassword);
+      if (isSelf) {
+        const pwd = (body.currentPassword ?? body.adminPassword ?? "").trim();
+        if (!pwd) {
+          return jsonNoStore(
+            { error: "Enter your current password to disable Google Authenticator." },
+            400
+          );
+        }
+        const passOk = await verifyUserAccountPassword(actor.id, actor.email, pwd);
         if (!passOk) {
-          return jsonNoStore({ error: "Invalid Admin account password." }, 401);
+          return jsonNoStore({ error: "Invalid account password." }, 401);
         }
       }
 
       if (isLocalDevDbMode()) {
         await execServiceQuery(
-          `UPDATE public.user_security
-           SET totp_enabled = false, totp_secret_encrypted = NULL, backup_codes_hashes = '[]'::jsonb, updated_at = now()
-           WHERE user_id = $1`,
-          [targetId]
+          `INSERT INTO public.user_security (user_id, totp_enabled, totp_enforced, totp_secret_encrypted, backup_codes_hashes, updated_at)
+           VALUES ($1, false, false, NULL, '[]'::jsonb, now())
+           ON CONFLICT (user_id) DO UPDATE
+           SET totp_enabled = false,
+               totp_enforced = false,
+               totp_secret_encrypted = NULL,
+               backup_codes_hashes = '[]'::jsonb,
+               updated_at = now()`,
+          [target.id]
         );
       } else {
         const admin = createSupabaseAdminClient();
-        await admin
-          .from("user_security")
-          .update({
-            totp_enabled: false,
-            totp_secret_encrypted: null,
-            backup_codes_hashes: [],
-            updated_at: new Date().toISOString(),
-          })
-          .eq("user_id", targetId);
-      }
-      await writeSystemAudit(actor, "auth.2fa_disabled", "profiles", targetId, null, {
-        reset_by_admin: targetId !== actor.id,
-      });
-      return jsonNoStore({ totpEnabled: false });
-    }
-
-    if (body.action === "toggle_email_otp") {
-      const next = Boolean(body.emailOtpEnabled);
-      if (isLocalDevDbMode()) {
-        await execServiceQuery(
-          `INSERT INTO public.user_security (user_id, email_otp_enabled, updated_at)
-           VALUES ($1, $2, now())
-           ON CONFLICT (user_id) DO UPDATE SET email_otp_enabled = EXCLUDED.email_otp_enabled, updated_at = now()`,
-          [targetId, next]
-        );
-      } else {
-        const admin = createSupabaseAdminClient();
-        await admin.from("user_security").upsert({
-          user_id: targetId,
-          email_otp_enabled: next,
+        const { error } = await admin.from("user_security").upsert({
+          user_id: target.id,
+          totp_enabled: false,
+          totp_enforced: false,
+          totp_secret_encrypted: null,
+          backup_codes_hashes: [],
           updated_at: new Date().toISOString(),
         });
+        if (error) throw new Error(error.message);
       }
-      await writeSystemAudit(actor, "auth.email_otp_toggle", "profiles", targetId, null, {
-        email_otp_enabled: next,
+
+      await writeSystemAudit(actor, "auth.2fa_disabled", "profiles", target.id, null, {
+        email: target.email,
+        disabled_by_admin: !isSelf,
       });
-      return jsonNoStore({ emailOtpEnabled: next });
+      return jsonNoStore({ totpEnabled: false, totpEnforced: false, targetUserId: target.id });
     }
 
     return jsonNoStore({ error: "Unsupported 2FA action" }, 400);

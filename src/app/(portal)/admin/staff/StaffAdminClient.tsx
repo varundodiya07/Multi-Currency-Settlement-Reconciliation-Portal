@@ -9,13 +9,15 @@ import {
   KeyRound,
   Edit3,
   MailCheck,
-  ShieldAlert,
   ShieldCheck,
+  ShieldOff,
+  Smartphone,
   Trash2,
   X,
 } from "lucide-react";
 import { adminFetch } from "@/lib/client/admin-approval";
 import { formatDisplayDateTime } from "@/lib/domain/time";
+import { TotpQrCard } from "@/components/auth/TotpQrCard";
 import { ErrorBanner, LoadingPanel } from "@/components/StateViews";
 import { StatusBadge } from "@/components/StatusBadge";
 
@@ -36,6 +38,7 @@ interface StaffUserRow {
   created_at: string;
   invite_pending: boolean;
   totp_enabled?: boolean;
+  totp_enforced?: boolean;
 }
 
 export function StaffAdminClient({
@@ -47,6 +50,7 @@ export function StaffAdminClient({
 }) {
   const router = useRouter();
   const [users, setUsers] = useState<StaffUserRow[]>([]);
+  const [mainAdminTotpEnabled, setMainAdminTotpEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -99,13 +103,26 @@ export function StaffAdminClient({
 
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  // Admin / Super Admin Managing Staff (or Promoted Admin) Google Authenticator Modal
+  const [authTarget, setAuthTarget] = useState<StaffUserRow | null>(null);
+  const [authQrSecret, setAuthQrSecret] = useState<string | null>(null);
+  const [authQrUri, setAuthQrUri] = useState<string | null>(null);
+  const [authVerifyCode, setAuthVerifyCode] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
   const loadUsers = useCallback(async () => {
     setError(null);
     try {
       const res = await fetch("/api/admin/staff", { cache: "no-store" });
-      const json = (await res.json()) as { users?: StaffUserRow[]; error?: string };
+      const json = (await res.json()) as {
+        users?: StaffUserRow[];
+        mainAdminTotpEnabled?: boolean;
+        error?: string;
+      };
       if (!res.ok) throw new Error(json.error || "Failed to load staff");
       setUsers(json.users ?? []);
+      setMainAdminTotpEnabled(Boolean(json.mainAdminTotpEnabled));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load staff");
     } finally {
@@ -533,17 +550,19 @@ export function StaffAdminClient({
                 placeholder="Main Admin 10-Digit PIN"
                 className="min-h-[40px] rounded-lg border border-amber-300 bg-white px-3 font-mono"
               />
-              <input
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]{6}"
-                maxLength={6}
-                required
-                value={inviteAuthCode}
-                onChange={(e) => setInviteAuthCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                placeholder="Main Admin 6-Digit Auth Code"
-                className="min-h-[40px] rounded-lg border border-amber-300 bg-white px-3 font-mono"
-              />
+              {mainAdminTotpEnabled ? (
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  required
+                  value={inviteAuthCode}
+                  onChange={(e) => setInviteAuthCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="Main Admin 6-Digit Auth Code"
+                  className="min-h-[40px] rounded-lg border border-amber-300 bg-white px-3 font-mono"
+                />
+              ) : null}
             </div>
           ) : null}
 
@@ -622,10 +641,16 @@ export function StaffAdminClient({
                         className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
                           u.totp_enabled
                             ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                            : "bg-slate-100 text-slate-500"
+                            : u.totp_enforced
+                            ? "bg-amber-50 text-amber-900 border border-amber-200"
+                            : "bg-slate-100 text-slate-600"
                         }`}
                       >
-                        {u.totp_enabled ? "2FA Linked" : "2FA Off"}
+                        {u.totp_enabled
+                          ? "2FA Enabled"
+                          : u.totp_enforced
+                          ? "2FA Required Next Login"
+                          : "2FA Off (Password Only)"}
                       </span>
                       {u.invite_pending ? <StatusBadge value="pending" label="Invite Pending" /> : null}
                     </div>
@@ -708,33 +733,58 @@ export function StaffAdminClient({
                     >
                       {u.is_active ? "Disable Access" : "Recover Access"}
                     </button>
-                    {u.totp_enabled && currentUserIsMainAdmin && u.id !== currentUserId ? (
-                      <button
-                        type="button"
-                        disabled={busyId === u.id}
-                        onClick={async () => {
-                          setBusyId(u.id);
-                          setError(null);
-                          try {
-                            const res = await fetch("/api/auth/2fa", {
-                              method: "POST",
-                              headers: { "Content-Type": "application/json" },
-                              body: JSON.stringify({ action: "disable_totp", targetUserId: u.id }),
-                            });
-                            const j = (await res.json()) as { error?: string };
-                            if (!res.ok) throw new Error(j.error || "Failed to reset 2FA");
-                            await loadUsers();
-                          } catch (err) {
-                            setError(err instanceof Error ? err.message : "Failed to reset 2FA");
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
-                        className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-40"
-                      >
-                        <ShieldAlert className="h-3.5 w-3.5" />
-                        Reset 2FA
-                      </button>
+                    {!u.is_main_admin &&
+                    u.id !== currentUserId &&
+                    (u.role === "staff" || currentUserIsMainAdmin) ? (
+                      <>
+                        {!u.totp_enabled ? (
+                          <button
+                            type="button"
+                            disabled={busyId === u.id}
+                            onClick={() => {
+                              setAuthTarget(u);
+                              setAuthQrSecret(null);
+                              setAuthQrUri(null);
+                              setAuthVerifyCode("");
+                              setAuthError(null);
+                            }}
+                            className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-3 text-xs font-semibold text-teal-900 hover:bg-teal-100 disabled:opacity-40"
+                          >
+                            <Smartphone className="h-3.5 w-3.5" />
+                            Enable 2FA
+                          </button>
+                        ) : null}
+                        {u.totp_enabled || u.totp_enforced ? (
+                          <button
+                            type="button"
+                            disabled={busyId === u.id}
+                            onClick={async () => {
+                              setBusyId(u.id);
+                              setError(null);
+                              setActionMsg(null);
+                              try {
+                                const res = await fetch("/api/auth/2fa", {
+                                  method: "POST",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({ action: "disable_totp", targetUserId: u.id }),
+                                });
+                                const j = (await res.json()) as { error?: string };
+                                if (!res.ok) throw new Error(j.error || "Failed to disable 2FA");
+                                setActionMsg(`Google Authenticator disabled for ${u.email} (Password-only login active).`);
+                                await loadUsers();
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : "Failed to disable 2FA");
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                            className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-40"
+                          >
+                            <ShieldOff className="h-3.5 w-3.5" />
+                            Disable 2FA
+                          </button>
+                        ) : null}
+                      </>
                     ) : null}
                     <button
                       type="button"
@@ -957,24 +1007,26 @@ export function StaffAdminClient({
                 className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-300 px-3 font-mono text-sm"
               />
             </div>
-            <div>
-              <label htmlFor="promo-auth-code" className="block font-semibold text-slate-700">
-                Main Admin 6-Digit Authenticator App Code *
-              </label>
-              <input
-                id="promo-auth-code"
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]{6}"
-                minLength={6}
-                maxLength={6}
-                required
-                value={promoTotp}
-                onChange={(e) => setPromoTotp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                placeholder="6-digit live code"
-                className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-300 px-3 font-mono text-sm"
-              />
-            </div>
+            {mainAdminTotpEnabled ? (
+              <div>
+                <label htmlFor="promo-auth-code" className="block font-semibold text-slate-700">
+                  Main Admin 6-Digit Authenticator App Code *
+                </label>
+                <input
+                  id="promo-auth-code"
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  minLength={6}
+                  maxLength={6}
+                  required
+                  value={promoTotp}
+                  onChange={(e) => setPromoTotp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="6-digit live code"
+                  className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-300 px-3 font-mono text-sm"
+                />
+              </div>
+            ) : null}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -985,7 +1037,12 @@ export function StaffAdminClient({
               </button>
               <button
                 type="submit"
-                disabled={promoBusy || !promoPass || promoPin.length !== 10 || promoTotp.length !== 6}
+                disabled={
+                  promoBusy ||
+                  !promoPass ||
+                  promoPin.length !== 10 ||
+                  (mainAdminTotpEnabled && promoTotp.length !== 6)
+                }
                 className="min-h-[40px] rounded-xl bg-teal-600 px-4 font-bold text-white hover:bg-teal-700 disabled:opacity-40"
               >
                 {promoBusy ? "Verifying..." : "Verify & Promote to Admin"}
@@ -1079,24 +1136,26 @@ export function StaffAdminClient({
                 className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-300 px-3 font-mono text-sm"
               />
             </div>
-            <div>
-              <label htmlFor="change-email-totp" className="block font-semibold text-slate-700">
-                Live 6-Digit Authenticator App Code *
-              </label>
-              <input
-                id="change-email-totp"
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]{6}"
-                minLength={6}
-                maxLength={6}
-                required
-                value={emailTotp}
-                onChange={(e) => setEmailTotp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                placeholder="6-digit Authenticator code"
-                className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-300 px-3 font-mono text-sm"
-              />
-            </div>
+            {mainAdminTotpEnabled ? (
+              <div>
+                <label htmlFor="change-email-totp" className="block font-semibold text-slate-700">
+                  Live 6-Digit Authenticator App Code *
+                </label>
+                <input
+                  id="change-email-totp"
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  minLength={6}
+                  maxLength={6}
+                  required
+                  value={emailTotp}
+                  onChange={(e) => setEmailTotp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="6-digit Authenticator code"
+                  className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-300 px-3 font-mono text-sm"
+                />
+              </div>
+            ) : null}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -1107,13 +1166,181 @@ export function StaffAdminClient({
               </button>
               <button
                 type="submit"
-                disabled={emailBusy || !newEmailVal || !emailPass || emailPin.length !== 10 || emailTotp.length !== 6}
+                disabled={
+                  emailBusy ||
+                  !newEmailVal ||
+                  !emailPass ||
+                  emailPin.length !== 10 ||
+                  (mainAdminTotpEnabled && emailTotp.length !== 6)
+                }
                 className="min-h-[40px] rounded-xl bg-teal-600 px-4 font-bold text-white hover:bg-teal-700 disabled:opacity-40"
               >
                 {emailBusy ? "Verifying..." : "Verify & Update Main Email"}
               </button>
             </div>
           </form>
+        </div>
+      ) : null}
+
+      {/* Admin / Super Admin Enable Staff Google Authenticator Modal */}
+      {authTarget ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Enable User Google Authenticator"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl space-y-3.5 text-xs">
+            <div className="flex items-start justify-between border-b border-slate-200 pb-3">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-teal-700">
+                  Google Authenticator 2FA Control
+                </p>
+                <h2 className="text-base font-bold text-slate-900">
+                  Enable 2FA — {authTarget.full_name}
+                </h2>
+                <p className="text-[11px] text-slate-500">{authTarget.email}</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Staff 2FA dialog"
+                onClick={() => setAuthTarget(null)}
+                className="text-slate-500 hover:text-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {authError ? (
+              <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 font-medium text-rose-800">
+                {authError}
+              </div>
+            ) : null}
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <p className="font-semibold text-slate-900">Option 1: Require Setup on User&apos;s Next Login</p>
+              <p className="text-[11px] text-slate-600">
+                Forces this account to scan a Google Authenticator QR code immediately when they sign in next.
+              </p>
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={async () => {
+                  setAuthBusy(true);
+                  setAuthError(null);
+                  try {
+                    const res = await fetch("/api/auth/2fa", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ action: "enforce_totp", targetUserId: authTarget.id }),
+                    });
+                    const j = (await res.json()) as { error?: string };
+                    if (!res.ok) throw new Error(j.error || "Failed to require 2FA");
+                    setActionMsg(`2FA required on next login for ${authTarget.email}.`);
+                    setAuthTarget(null);
+                    await loadUsers();
+                  } catch (err) {
+                    setAuthError(err instanceof Error ? err.message : "Failed to enforce 2FA");
+                  } finally {
+                    setAuthBusy(false);
+                  }
+                }}
+                className="min-h-[38px] rounded-lg bg-slate-900 px-3.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                {authBusy ? "Saving..." : "Require 2FA on Next Login"}
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-3 space-y-2.5">
+              <p className="font-semibold text-slate-900">Option 2: Pair QR Code Now</p>
+              {!authQrSecret ? (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={async () => {
+                    setAuthBusy(true);
+                    setAuthError(null);
+                    try {
+                      const res = await fetch("/api/auth/2fa", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ action: "begin_totp", targetUserId: authTarget.id }),
+                      });
+                      const j = (await res.json()) as { secret?: string; otpauthUri?: string; error?: string };
+                      if (!res.ok || !j.secret) throw new Error(j.error || "Failed to generate QR");
+                      setAuthQrSecret(j.secret);
+                      setAuthQrUri(j.otpauthUri || null);
+                    } catch (err) {
+                      setAuthError(err instanceof Error ? err.message : "Failed to generate QR");
+                    } finally {
+                      setAuthBusy(false);
+                    }
+                  }}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+                >
+                  <Smartphone className="h-3.5 w-3.5" />
+                  Generate QR Code for User
+                </button>
+              ) : (
+                <form
+                  className="space-y-2.5"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setAuthBusy(true);
+                    setAuthError(null);
+                    try {
+                      const res = await fetch("/api/auth/2fa", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          action: "confirm_totp",
+                          targetUserId: authTarget.id,
+                          code: authVerifyCode,
+                        }),
+                      });
+                      const j = (await res.json()) as { error?: string };
+                      if (!res.ok) throw new Error(j.error || "Invalid 6-digit code");
+                      setActionMsg(`Google Authenticator enabled and verified for ${authTarget.email}.`);
+                      setAuthTarget(null);
+                      await loadUsers();
+                    } catch (err) {
+                      setAuthError(err instanceof Error ? err.message : "Verification failed");
+                    } finally {
+                      setAuthBusy(false);
+                    }
+                  }}
+                >
+                  <TotpQrCard
+                    secret={authQrSecret}
+                    otpauthUri={authQrUri}
+                    secretTestId="staff-manage-totp-secret"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      id="staff-manage-totp-code"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]{6}"
+                      minLength={6}
+                      maxLength={6}
+                      required
+                      value={authVerifyCode}
+                      onChange={(e) => setAuthVerifyCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                      placeholder="Enter 6-digit code"
+                      className="flex-1 min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 font-mono"
+                    />
+                    <button
+                      type="submit"
+                      disabled={authBusy || authVerifyCode.length !== 6}
+                      className="min-h-[38px] rounded-lg bg-teal-600 px-3.5 font-semibold text-white hover:bg-teal-700 disabled:opacity-40"
+                    >
+                      Verify &amp; Enable
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
         </div>
       ) : null}
     </div>

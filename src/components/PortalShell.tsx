@@ -31,6 +31,7 @@ import {
   type MainAdminApprovalRequestDetail,
 } from "@/lib/client/admin-approval";
 import { useRealtimeSync, type RealtimeStatus } from "@/lib/client/use-realtime";
+import { PersonalTwoFactorCard } from "@/components/auth/PersonalTwoFactorCard";
 
 interface NavItem {
   href: string;
@@ -141,15 +142,6 @@ export function PortalShell({
 
   // Account Self 2FA Security Modal (Admin & Staff)
   const [secOpen, setSecOpen] = useState(false);
-  const [totpEnabled, setTotpEnabled] = useState(false);
-  const [emailOtpEnabled, setEmailOtpEnabled] = useState(false);
-  const [backupCount, setBackupCount] = useState(0);
-  const [setupSecret, setSetupSecret] = useState<string | null>(null);
-  const [setupUri, setSetupUri] = useState<string | null>(null);
-  const [totpCode, setTotpCode] = useState("");
-  const [backupCodes, setBackupCodes] = useState<string[]>([]);
-  const [secMsg, setSecMsg] = useState<string | null>(null);
-  const [secError, setSecError] = useState<string | null>(null);
 
   // Main Admin Approval Dialog (triggered when Promoted Admin runs a Main-Admin-governed action)
   const [approvalReq, setApprovalReq] = useState<MainAdminApprovalRequestDetail | null>(null);
@@ -183,24 +175,6 @@ export function PortalShell({
   useEffect(() => {
     void loadNotifications();
   }, [loadNotifications]);
-
-  const loadSecurity = async () => {
-    setSecError(null);
-    try {
-      const res = await fetch("/api/auth/2fa", { cache: "no-store" });
-      if (!res.ok) return;
-      const json = (await res.json()) as {
-        totpEnabled: boolean;
-        emailOtpEnabled: boolean;
-        backupCodesRemaining: number;
-      };
-      setTotpEnabled(json.totpEnabled);
-      setEmailOtpEnabled(json.emailOtpEnabled);
-      setBackupCount(json.backupCodesRemaining);
-    } catch {
-      // Ignore
-    }
-  };
 
   const tabs = user.role === "admin" ? ADMIN_TABS : STAFF_TABS;
 
@@ -239,52 +213,6 @@ export function PortalShell({
       await loadNotifications();
     } finally {
       setDispatchBusy(false);
-    }
-  };
-
-  const handle2faAction = async (
-    action: "begin_totp" | "confirm_totp" | "disable_totp" | "toggle_email_otp" | "regenerate_backup_codes"
-  ) => {
-    setSecError(null);
-    setSecMsg(null);
-    try {
-      const res = await fetch("/api/auth/2fa", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action,
-          code: totpCode,
-          emailOtpEnabled: !emailOtpEnabled,
-        }),
-      });
-      const json = (await res.json()) as {
-        secret?: string;
-        otpauthUri?: string;
-        backupCodes?: string[];
-        totpEnabled?: boolean;
-        emailOtpEnabled?: boolean;
-        error?: string;
-      };
-      if (!res.ok) throw new Error(json.error || "Security update failed");
-      if (json.secret) {
-        setSetupSecret(json.secret);
-        setSetupUri(json.otpauthUri || null);
-      }
-      if (json.backupCodes) {
-        setBackupCodes(json.backupCodes);
-        setSetupSecret(null);
-        setTotpCode("");
-        setSecMsg("2FA enabled! Save these backup codes in a safe place.");
-      }
-      if (action === "disable_totp") {
-        setBackupCodes([]);
-        setSetupSecret(null);
-        setSecMsg("2FA disabled for your account.");
-      }
-      await loadSecurity();
-      window.dispatchEvent(new CustomEvent("portal:security-updated"));
-    } catch (err) {
-      setSecError(err instanceof Error ? err.message : "Failed to update 2FA");
     }
   };
 
@@ -412,12 +340,11 @@ export function PortalShell({
                 onClick={() => {
                   setAccountOpen(false);
                   setSecOpen(true);
-                  void loadSecurity();
                 }}
                 className="flex w-full min-h-[40px] items-center gap-2.5 rounded-lg px-3 text-xs font-medium text-slate-200 hover:bg-slate-800"
               >
                 <ShieldCheck className="h-4 w-4 text-teal-400" />
-                2FA &amp; Account Security
+                Google Auth &amp; 2FA Settings
               </button>
               <button
                 type="button"
@@ -518,12 +445,11 @@ export function PortalShell({
                 onClick={() => {
                   setAccountOpen(false);
                   setSecOpen(true);
-                  void loadSecurity();
                 }}
                 className="flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-800"
               >
                 <ShieldCheck className="h-4 w-4 text-teal-600" />
-                2FA &amp; Account Security
+                Google Auth &amp; 2FA Settings
               </button>
               <button
                 type="button"
@@ -679,136 +605,14 @@ export function PortalShell({
       {/* 2FA & Account Security Modal */}
       {secOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4" role="dialog" aria-modal="true" aria-label="2FA and Account Security">
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl max-h-[90vh] overflow-y-auto space-y-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl max-h-[90vh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h2 className="text-base font-bold text-slate-900">2FA &amp; OTP Security</h2>
-              <button type="button" onClick={() => setSecOpen(false)}>
+              <h2 className="text-base font-bold text-slate-900">Account Login Security (Google Auth 2FA)</h2>
+              <button type="button" aria-label="Close security settings" onClick={() => setSecOpen(false)}>
                 <X className="h-4 w-4" />
               </button>
             </div>
-            {secError ? (
-              <div className="rounded-lg bg-rose-50 p-2.5 text-xs text-rose-800">{secError}</div>
-            ) : null}
-            {secMsg ? (
-              <div className="rounded-lg bg-emerald-50 p-2.5 text-xs text-emerald-900">{secMsg}</div>
-            ) : null}
-
-            <div className="rounded-xl border border-slate-200 p-3.5 text-xs space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-slate-900">Authenticator App (TOTP 2FA)</span>
-                <span className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${totpEnabled ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>
-                  {totpEnabled ? `Enabled (${backupCount} backup left)` : "Disabled"}
-                </span>
-              </div>
-
-              {!totpEnabled && !setupSecret ? (
-                <button
-                  type="button"
-                  onClick={() => handle2faAction("begin_totp")}
-                  className="min-h-[38px] rounded-lg bg-teal-600 px-3 text-xs font-semibold text-white"
-                >
-                  Setup Authenticator 2FA
-                </button>
-              ) : null}
-
-              {setupSecret ? (
-                <div className="space-y-2 rounded-lg bg-slate-50 p-3 border border-slate-200">
-                  <p className="font-semibold text-slate-800">
-                    Add this key to Google Authenticator / Authy:
-                  </p>
-                  <code className="block break-all rounded bg-white p-2 font-mono text-xs border border-slate-200">
-                    {setupSecret}
-                  </code>
-                  {setupUri ? (
-                    <a href={setupUri} className="inline-block text-[11px] font-semibold text-teal-700 hover:underline">
-                      Open in Authenticator App
-                    </a>
-                  ) : null}
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={totpCode}
-                      onChange={(e) => setTotpCode(e.target.value)}
-                      placeholder="Enter 6-digit OTP"
-                      className="flex-1 min-h-[38px] rounded-lg border border-slate-300 px-2.5 text-xs font-mono"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handle2faAction("confirm_totp")}
-                      className="min-h-[38px] rounded-lg bg-teal-600 px-3 text-xs font-semibold text-white"
-                    >
-                      Verify &amp; Enable
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-
-              {totpEnabled ? (
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handle2faAction("regenerate_backup_codes")}
-                    className="min-h-[36px] rounded-lg border border-slate-300 px-3 font-medium"
-                  >
-                    Regenerate Backup Codes
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await handle2faAction("disable_totp");
-                      await handle2faAction("begin_totp");
-                    }}
-                    className="min-h-[36px] rounded-lg border border-teal-300 bg-teal-50 px-3 font-semibold text-teal-900"
-                  >
-                    Replace Authenticator App
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handle2faAction("disable_totp")}
-                    className="min-h-[36px] rounded-lg border border-rose-300 bg-rose-50 px-3 font-semibold text-rose-800"
-                  >
-                    Disable 2FA
-                  </button>
-                </div>
-              ) : null}
-
-              {backupCodes.length > 0 ? (
-                <div className="rounded-lg bg-amber-50 border border-amber-200 p-2.5 space-y-1">
-                  <p className="font-bold text-amber-950">One-Time Recovery Backup Codes:</p>
-                  <div className="grid grid-cols-2 gap-1 font-mono text-[11px] text-amber-900">
-                    {backupCodes.map((c) => (
-                      <span key={c}>{c}</span>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-            </div>
-
-            {user.role === "admin" ? (
-              <div className="rounded-xl border border-teal-200 bg-teal-50 p-3 text-xs text-teal-950">
-                <p className="font-bold">Mandatory Administrator Login Policy</p>
-                <p className="mt-0.5 text-[11px]">
-                  Every Administrator sign-in strictly requires Password + personal Authenticator App (TOTP 2FA). Email OTP login is restricted to Staff only.
-                </p>
-              </div>
-            ) : (
-              <div className="flex items-center justify-between rounded-xl border border-slate-200 p-3.5 text-xs">
-                <div>
-                  <p className="font-bold text-slate-900">One-Time Email OTP Sign-In</p>
-                  <p className="text-[11px] text-slate-500">Allow passwordless 6-digit OTP verification on login</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handle2faAction("toggle_email_otp")}
-                  className={`min-h-[34px] rounded-lg px-3 font-semibold ${
-                    emailOtpEnabled ? "bg-teal-600 text-white" : "border border-slate-300 text-slate-700"
-                  }`}
-                >
-                  {emailOtpEnabled ? "On" : "Off"}
-                </button>
-              </div>
-            )}
+            <PersonalTwoFactorCard compact />
           </div>
         </div>
       ) : null}

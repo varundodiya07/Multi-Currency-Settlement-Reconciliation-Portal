@@ -28,6 +28,7 @@ import {
   todayBusinessDate,
 } from "@/lib/domain/time";
 import { adminFetch } from "@/lib/client/admin-approval";
+import { PersonalTwoFactorCard } from "@/components/auth/PersonalTwoFactorCard";
 import { TotpQrCard } from "@/components/auth/TotpQrCard";
 
 const EXPORT_MODULES = [
@@ -563,7 +564,8 @@ export function SettingsClient({ isMainAdmin }: { isMainAdmin: boolean }) {
       setTotpVerifyCode("");
       setTotpSetupOpen(false);
       setTotpBackupCodes(json.backupCodes ?? []);
-      setTotpMsg("Authenticator App (TOTP 2FA) linked & verified for permanent delete.");
+      setTotpMsg("Authenticator App (TOTP 2FA) linked & verified for login and permanent delete.");
+      window.dispatchEvent(new CustomEvent("portal:security-updated"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to verify Authenticator code");
     } finally {
@@ -593,7 +595,7 @@ export function SettingsClient({ isMainAdmin }: { isMainAdmin: boolean }) {
         await beginTotpLink();
         setTotpMsg("Previous Authenticator removed. Pair your new Authenticator App below.");
       } else {
-        setTotpMsg("Authenticator App removed. Link a new Authenticator App before using wipe controls or next Admin login.");
+        setTotpMsg("Authenticator App removed. Until re-linked, login uses Email + Password only.");
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update Authenticator App");
@@ -868,6 +870,8 @@ export function SettingsClient({ isMainAdmin }: { isMainAdmin: boolean }) {
       </div>
 
       {error ? <ErrorBanner message={error} onRetry={load} /> : null}
+
+      <PersonalTwoFactorCard />
 
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
         <h2 className="text-sm font-bold text-slate-900">Business Timezone & Storage Security</h2>

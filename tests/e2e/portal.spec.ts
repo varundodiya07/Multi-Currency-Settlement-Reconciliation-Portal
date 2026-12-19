@@ -813,13 +813,15 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await emailModal.locator('button:has-text("Verify & Update Main Email")').click();
     await expect(adminPage.locator("text=admin.mehul@e2e.local").first()).toBeVisible();
 
-    // 9C. Verify Main Admin Sign-In MUST pass Email + Password + Authenticator App code (using newly updated email!)
+    // 9C. Verify Email One-Time OTP is completely removed from /login and Main Admin Sign-In with 2FA enabled works
     const loginTestContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const loginTestPage = await loginTestContext.newPage();
     attachConsoleChecks(loginTestPage, "login-test");
     await loginTestPage.goto("/login");
     await expect(loginTestPage.locator("h1")).toHaveText("Welcome back");
     await expect(loginTestPage.locator("body")).not.toContainText(/Settleflow|© 2026/i);
+    await expect(loginTestPage.locator('button:has-text("Email One-Time OTP")')).toHaveCount(0);
+    await expect(loginTestPage.locator('button:has-text("Send OTP")')).toHaveCount(0);
     await loginTestPage.setViewportSize({ width: 360, height: 800 });
     const loginMobileOverflow = await loginTestPage.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth
@@ -850,11 +852,59 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await expect(loginTestPage).toHaveURL(/\/dashboard/);
     await loginTestContext.close();
 
-    // 9D. Verify Staff -> Admin Promotion (3 Main Admin Credentials) + Promoted Admin Individual TOTP Login + Sensitive Controls Governance + Wipe Block
+    // 9D. Verify Admin/Super Admin Staff 2FA Enable & Disable + Self-Service 2FA Enable & Disable + Email/Password Only Login
     await adminPage.goto("/admin/staff");
-    const staffCard = adminPage.locator("div.p-4", { hasText: "staff@e2e.local" });
+    const staffCard = adminPage.locator("section div.p-4", { hasText: "staff@e2e.local" });
     await staffCard.locator('button:has-text("Recover Access")').click();
     await expect(staffCard).toContainText("Active");
+    await expect(staffCard).toContainText("2FA Off (Password Only)");
+
+    // Main Admin enables 2FA enforcement for Staff -> Staff scans QR on /login -> Staff self-disables 2FA -> Admin sees Password Only
+    await staffCard.locator('button:has-text("Enable 2FA")').click();
+    const enableStaff2faDialog = adminPage.locator('div[role="dialog"][aria-label="Enable User Google Authenticator"]');
+    await expect(enableStaff2faDialog).toBeVisible();
+    await enableStaff2faDialog.locator('button:has-text("Require 2FA on Next Login")').click();
+    await expect(enableStaff2faDialog).toHaveCount(0);
+    await expect(staffCard).toContainText("2FA Required Next Login");
+
+    const staff2faContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const staff2faPage = await staff2faContext.newPage();
+    attachConsoleChecks(staff2faPage, "staff-2fa");
+    await staff2faPage.goto("/login");
+    await staff2faPage.fill("#login-email", "staff@e2e.local");
+    await staff2faPage.fill("#login-password", "StaffStrongPass#2026");
+    await staff2faPage.click('button:has-text("Sign In")');
+    const staffEnrollSecretEl = staff2faPage.locator('[data-testid="login-enroll-secret"]');
+    await expect(staffEnrollSecretEl).toBeVisible();
+    await expect(staff2faPage.locator('svg[aria-label="Authenticator QR Code"]')).toBeVisible();
+    const staffTotpSecret = (await staffEnrollSecretEl.textContent())!.trim();
+    expect(staffTotpSecret).not.toBe(totpSecret);
+    await staff2faPage.fill("#login-enroll-2fa", generateTotpCode(staffTotpSecret));
+    await staff2faPage.click('button:has-text("Verify Authenticator & Complete Login")');
+    await expect(staff2faPage).toHaveURL(/\/data-entry/);
+
+    // Staff opens Account Menu -> Google Auth & 2FA Settings and disables 2FA using their password
+    await staff2faPage.click('aside button[aria-expanded]');
+    await staff2faPage.click('button:has-text("Google Auth & 2FA Settings")');
+    const staffSecDialog = staff2faPage.locator('div[role="dialog"][aria-label="2FA and Account Security"]');
+    await expect(staffSecDialog.locator('[data-testid="self-2fa-status-badge"]')).toContainText("2FA Enabled");
+    await staffSecDialog.locator('button:has-text("Disable Google Authenticator")').click();
+    await staffSecDialog.locator("#self-disable-2fa-pass").fill("StaffStrongPass#2026");
+    await staffSecDialog.locator('button:has-text("Confirm Disable 2FA")').click();
+    await expect(staffSecDialog.locator('[data-testid="self-2fa-status-badge"]')).toContainText("2FA Off (Password Only)");
+    await staffSecDialog.locator('button[aria-label="Close security settings"]').click();
+    await staff2faContext.close();
+
+    // Admin refreshes Staff Governance and tests Enforce + Admin Disable 2FA button
+    await adminPage.reload();
+    await expect(staffCard).toContainText("2FA Off (Password Only)");
+    await staffCard.locator('button:has-text("Enable 2FA")').click();
+    await adminPage.locator('div[role="dialog"][aria-label="Enable User Google Authenticator"] button:has-text("Require 2FA on Next Login")').click();
+    await expect(adminPage.locator('div[role="dialog"][aria-label="Enable User Google Authenticator"]')).toHaveCount(0);
+    await expect(staffCard).toContainText("2FA Required Next Login");
+    await staffCard.locator('button:has-text("Disable 2FA")').click();
+    await expect(staffCard).toContainText("2FA Off (Password Only)");
+
     await staffCard.locator('button:has-text("Switch to Admin")').click();
 
     const promoDialog = adminPage.locator('div[role="dialog"][aria-label="Promote Staff to Admin Authorization"]');
@@ -870,24 +920,28 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await promoDialog.locator('button:has-text("Verify & Promote to Admin")').click();
     await expect(staffCard).toContainText("Promoted Admin");
 
-    // Promoted Admin logs in on separate context -> forced to pair THEIR OWN Authenticator App before dashboard access
+    // Promoted Admin logs in with Email + Password ONLY when 2FA is disabled, then can opt into 2FA in Settings
     const promoContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const promoPage = await promoContext.newPage();
+    attachConsoleChecks(promoPage, "promo-admin");
     await promoPage.goto("/login");
     await promoPage.fill("#login-email", "staff@e2e.local");
     await promoPage.fill("#login-password", "StaffStrongPass#2026");
     await promoPage.click('button:has-text("Sign In")');
-    const enrollSecretEl = promoPage.locator('[data-testid="login-enroll-secret"]');
-    await expect(enrollSecretEl).toBeVisible();
-    await expect(promoPage.locator('svg[aria-label="Authenticator QR Code"]')).toBeVisible();
-    const promoTotpSecret = (await enrollSecretEl.textContent())!.trim();
-    expect(promoTotpSecret).not.toBe(totpSecret);
-    await promoPage.fill("#login-enroll-2fa", generateTotpCode(promoTotpSecret));
-    await promoPage.click('button:has-text("Verify Authenticator & Complete Login")');
     await expect(promoPage).toHaveURL(/\/dashboard/);
 
     // Promoted Admin is permanently blocked from Danger Zone / Permanent Delete & cannot mutate Main Admin
     await promoPage.goto("/admin/settings");
+    await expect(promoPage.locator('[data-testid="self-2fa-status-badge"]')).toContainText("2FA Off (Password Only)");
+    await promoPage.click('button:has-text("Enable Google Authenticator")');
+    const promoSelfSecretEl = promoPage.locator('[data-testid="self-totp-secret"]');
+    await expect(promoSelfSecretEl).toBeVisible();
+    await expect(promoPage.locator('svg[aria-label="Authenticator QR Code"]')).toBeVisible();
+    const promoSelfSecret = (await promoSelfSecretEl.textContent())!.trim();
+    await promoPage.fill("#self-totp-code", generateTotpCode(promoSelfSecret));
+    await promoPage.click('button:has-text("Verify & Enable 2FA")');
+    await expect(promoPage.locator('[data-testid="self-2fa-status-badge"]')).toContainText("2FA Enabled");
+
     await expect(promoPage.locator("text=Main Admin Exclusive Controls").first()).toBeVisible();
     await expect(promoPage.locator('button:has-text("Unlock Permanent Delete Section")')).toHaveCount(0);
     const resetBlockStatus = await promoPage.evaluate(async () => {

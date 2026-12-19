@@ -247,20 +247,11 @@ export async function readMasterPinHash(): Promise<string | null> {
   return (data?.master_reset_pin_hash as string | null) ?? null;
 }
 
-export async function verifyMainAdminTotpCode(
-  rawCode: string
-): Promise<{ ok: boolean; error?: string }> {
-  const code = rawCode.replace(/\s+/g, "").trim();
-  if (!/^\d{6}$/.test(code)) {
-    return { ok: false, error: "Enter Main Admin's 6-digit Authenticator App code." };
-  }
-
-  let mainRow: {
-    id: string;
-    totp_enabled: boolean;
-    totp_secret_encrypted: string | null;
-  } | null = null;
-
+async function readMainAdminSecurity(): Promise<{
+  id: string;
+  totp_enabled: boolean;
+  totp_secret_encrypted: string | null;
+} | null> {
   if (isLocalDevDbMode()) {
     const res = await execServiceQuery<{
       id: string;
@@ -273,39 +264,59 @@ export async function verifyMainAdminTotpCode(
        WHERE p.is_main_admin = true AND p.is_active = true
        LIMIT 1`
     );
-    mainRow = res.rows[0] ?? null;
-  } else {
-    const admin = createSupabaseAdminClient();
-    const { data: mainProf } = await admin
-      .from("profiles")
-      .select("id")
-      .eq("is_main_admin", true)
-      .eq("is_active", true)
-      .limit(1)
-      .single();
-    if (mainProf?.id) {
-      const { data: sec } = await admin
-        .from("user_security")
-        .select("totp_enabled, totp_secret_encrypted")
-        .eq("user_id", mainProf.id)
-        .single();
-      mainRow = {
-        id: mainProf.id,
-        totp_enabled: Boolean(sec?.totp_enabled),
-        totp_secret_encrypted: (sec?.totp_secret_encrypted as string | null) ?? null,
-      };
-    }
+    return res.rows[0] ?? null;
   }
+
+  const admin = createSupabaseAdminClient();
+  const { data: mainProf } = await admin
+    .from("profiles")
+    .select("id")
+    .eq("is_main_admin", true)
+    .eq("is_active", true)
+    .limit(1)
+    .single();
+  if (!mainProf?.id) return null;
+  const { data: sec } = await admin
+    .from("user_security")
+    .select("totp_enabled, totp_secret_encrypted")
+    .eq("user_id", mainProf.id)
+    .single();
+  return {
+    id: mainProf.id,
+    totp_enabled: Boolean(sec?.totp_enabled),
+    totp_secret_encrypted: (sec?.totp_secret_encrypted as string | null) ?? null,
+  };
+}
+
+export async function isMainAdminTotpEnabled(): Promise<boolean> {
+  const row = await readMainAdminSecurity();
+  return Boolean(row?.totp_enabled && row?.totp_secret_encrypted);
+}
+
+export async function verifyMainAdminTotpCode(
+  rawCode: string
+): Promise<{ ok: boolean; error?: string }> {
+  const code = rawCode.replace(/\s+/g, "").trim();
+  if (!/^\d{6}$/.test(code)) {
+    return { ok: false, error: "Enter Main Admin's 6-digit Authenticator App code." };
+  }
+
+  const mainRow = await readMainAdminSecurity();
 
   if (!mainRow?.totp_enabled || !mainRow.totp_secret_encrypted) {
     return {
       ok: false,
       error:
-        "Main Admin must link an Authenticator App (TOTP 2FA) before authorizing sensitive actions.",
+        "Main Admin must either perform this action directly or enable Google Authenticator 2FA to approve Promoted Admins.",
     };
   }
 
-  const secret = decryptSensitiveValue(mainRow.totp_secret_encrypted);
+  let secret = "";
+  try {
+    secret = decryptSensitiveValue(mainRow.totp_secret_encrypted);
+  } catch {
+    return { ok: false, error: "Unable to decrypt Main Admin Authenticator secret." };
+  }
   if (!verifyTotpCode(secret, code)) {
     return { ok: false, error: "Invalid Main Admin 6-digit Authenticator App code." };
   }

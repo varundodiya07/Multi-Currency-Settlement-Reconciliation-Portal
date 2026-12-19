@@ -4,6 +4,7 @@ import { z } from "zod";
 import { maskIdNumber } from "@/lib/domain/utr";
 import {
   assertMainAdminOrSensitiveApproval,
+  isMainAdminTotpEnabled,
   readMasterPinHash,
   requireAdmin,
   verifyMainAdminTotpCode,
@@ -71,19 +72,22 @@ export async function GET() {
         created_at: string;
         invite_pending: boolean;
         totp_enabled: boolean;
+        totp_enforced: boolean;
       }>(
         `SELECT p.id, p.email, COALESCE(p.personal_email, '') AS personal_email, p.full_name, p.role, p.is_active,
                 COALESCE(p.is_main_admin, false) AS is_main_admin,
                 p.staff_code, p.phone_number, p.address, p.govt_id_masked,
                 p.birth_date::text AS birth_date, p.disabled_at, p.created_at,
                 (COALESCE(u.encrypted_password, '') = '') AS invite_pending,
-                COALESCE(us.totp_enabled, false) AS totp_enabled
+                COALESCE(us.totp_enabled, false) AS totp_enabled,
+                COALESCE(us.totp_enforced, false) AS totp_enforced
          FROM public.profiles p
          JOIN auth.users u ON u.id = p.id
          LEFT JOIN public.user_security us ON us.user_id = p.id
          ORDER BY p.is_main_admin DESC, p.created_at ASC`
       );
-      return jsonNoStore({ users: res.rows });
+      const mainAdminTotpEnabled = res.rows.some((u) => u.is_main_admin && u.totp_enabled);
+      return jsonNoStore({ users: res.rows, mainAdminTotpEnabled });
     }
 
     const admin = createSupabaseAdminClient();
@@ -95,20 +99,28 @@ export async function GET() {
         )
         .order("is_main_admin", { ascending: false })
         .order("created_at", { ascending: true }),
-      admin.from("user_security").select("user_id, totp_enabled"),
+      admin.from("user_security").select("user_id, totp_enabled, totp_enforced"),
     ]);
     if (error) throw new Error(error.message);
     const secMap = new Map(
-      (secRows ?? []).map((s) => [String(s.user_id), Boolean(s.totp_enabled)])
+      (secRows ?? []).map((s) => [
+        String(s.user_id),
+        { totp_enabled: Boolean(s.totp_enabled), totp_enforced: Boolean(s.totp_enforced) },
+      ])
     );
 
-    return jsonNoStore({
-      users: (data ?? []).map((u) => ({
+    const mapped = (data ?? []).map((u) => {
+      const sec = secMap.get(String(u.id));
+      return {
         ...u,
         invite_pending: false,
-        totp_enabled: secMap.get(String(u.id)) ?? false,
-      })),
+        totp_enabled: sec?.totp_enabled ?? false,
+        totp_enforced: sec?.totp_enforced ?? false,
+      };
     });
+    const mainAdminTotpEnabled = mapped.some((u) => Boolean(u.is_main_admin) && u.totp_enabled);
+
+    return jsonNoStore({ users: mapped, mainAdminTotpEnabled });
   } catch (err) {
     return handleApiError(err);
   }
@@ -129,11 +141,13 @@ export async function POST(req: NextRequest) {
           403
         );
       }
-      if (!body.adminPassword || !body.masterResetPin || !body.authenticatorCode) {
+      const mainTotpRequired = await isMainAdminTotpEnabled();
+      if (!body.adminPassword || !body.masterResetPin || (mainTotpRequired && !body.authenticatorCode)) {
         return jsonNoStore(
           {
-            error:
-              "Creating an Admin requires Main Admin Login Password, 10-Digit Master PIN, and Main Admin 6-Digit Authenticator Code.",
+            error: mainTotpRequired
+              ? "Creating an Admin requires Main Admin Login Password, 10-Digit Master PIN, and Main Admin 6-Digit Authenticator Code."
+              : "Creating an Admin requires Main Admin Login Password and 10-Digit Master PIN.",
           },
           400
         );
@@ -146,11 +160,13 @@ export async function POST(req: NextRequest) {
       if (!masterHash || !verifyPasswordLocal(body.masterResetPin.trim(), masterHash)) {
         return jsonNoStore({ error: "Invalid 10-Digit Master Security PIN." }, 401);
       }
-      const totpRes = await verifyMainAdminTotpCode(body.authenticatorCode);
-      if (!totpRes.ok) {
-        return jsonNoStore({ error: totpRes.error || "Invalid Main Admin Authenticator code." }, 401);
+      if (mainTotpRequired) {
+        const totpRes = await verifyMainAdminTotpCode(body.authenticatorCode || "");
+        if (!totpRes.ok) {
+          return jsonNoStore({ error: totpRes.error || "Invalid Main Admin Authenticator code." }, 401);
+        }
+        authorizedByMainAdminCode = true;
       }
-      authorizedByMainAdminCode = true;
     } else {
       const approval = await assertMainAdminOrSensitiveApproval(
         actor,

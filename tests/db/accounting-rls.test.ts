@@ -17,6 +17,7 @@ const MIGRATIONS = [
   "supabase/migrations/0009_factory_reset_pin_security.sql",
   "supabase/migrations/0010_main_admin_profiles_and_auth.sql",
   "supabase/migrations/0011_profile_personal_email.sql",
+  "supabase/migrations/0012_user_2fa_governance.sql",
 ];
 
 let db: PGlite;

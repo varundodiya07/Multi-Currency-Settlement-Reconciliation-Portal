@@ -36,10 +36,11 @@ async function getSecurityRow(userId: string) {
   if (isLocalDevDbMode()) {
     const res = await execServiceQuery<{
       totp_enabled: boolean;
+      totp_enforced: boolean;
       totp_secret_encrypted: string | null;
       backup_codes_hashes: string[];
     }>(
-      `SELECT totp_enabled, totp_secret_encrypted, backup_codes_hashes
+      `SELECT totp_enabled, COALESCE(totp_enforced, false) AS totp_enforced, totp_secret_encrypted, backup_codes_hashes
        FROM public.user_security WHERE user_id = $1 LIMIT 1`,
       [userId]
     );
@@ -49,11 +50,12 @@ async function getSecurityRow(userId: string) {
   const admin = createSupabaseAdminClient();
   const { data } = await admin
     .from("user_security")
-    .select("totp_enabled, totp_secret_encrypted, backup_codes_hashes")
+    .select("totp_enabled, totp_enforced, totp_secret_encrypted, backup_codes_hashes")
     .eq("user_id", userId)
     .single();
   return (data as {
     totp_enabled: boolean;
+    totp_enforced: boolean;
     totp_secret_encrypted: string | null;
     backup_codes_hashes: string[];
   } | null) ?? null;
@@ -172,14 +174,14 @@ async function completeAdminEnrollment(
     const { plain, hashes } = generateBackupCodes(8);
     await execServiceQuery(
       `UPDATE public.user_security
-       SET totp_enabled = true, backup_codes_hashes = $1::jsonb, updated_at = now()
+       SET totp_enabled = true, totp_enforced = false, backup_codes_hashes = $1::jsonb, updated_at = now()
        WHERE user_id = $2`,
       [JSON.stringify(hashes), user.id]
     );
     await execServiceQuery(
       `INSERT INTO public.audit_events (actor_id, actor_email, actor_role, action, record_type, record_id, new_value)
-       VALUES ($1, $2, 'admin', 'auth.2fa_enabled', 'profiles', $3, $4::jsonb)`,
-      [user.id, user.email, user.id, JSON.stringify({ via: "mandatory_admin_login_enroll" })]
+       VALUES ($1, $2, 'auth', 'auth.2fa_enabled', 'profiles', $3, $4::jsonb)`,
+      [user.id, user.email, user.id, JSON.stringify({ via: "login_totp_enroll" })]
     ).catch(() => undefined);
     return { ok: true, backupCodes: plain };
   }
@@ -210,6 +212,7 @@ async function completeAdminEnrollment(
     .from("user_security")
     .update({
       totp_enabled: true,
+      totp_enforced: false,
       backup_codes_hashes: hashes,
       updated_at: new Date().toISOString(),
     })
@@ -221,11 +224,11 @@ async function completeAdminEnrollment(
   await admin.from("audit_events").insert({
     actor_id: user.id,
     actor_email: user.email,
-    actor_role: "admin",
+    actor_role: "auth",
     action: "auth.2fa_enabled",
     record_type: "profiles",
     record_id: user.id,
-    new_value: { via: "mandatory_admin_login_enroll" },
+    new_value: { via: "login_totp_enroll" },
   });
 
   return { ok: true, backupCodes: plain };
@@ -242,9 +245,8 @@ async function verifyUserSecondFactor(
 > {
   const sec = await getSecurityRow(user.id);
 
-  // Admins MUST ALWAYS verify their own individual Authenticator App TOTP on login.
-  // If not yet linked (e.g. freshly promoted Staff -> Admin), enforce inline TOTP pairing before session issuance.
-  if (user.role === "admin" && (!sec || !sec.totp_enabled || !sec.totp_secret_encrypted)) {
+  // Google Authenticator is optional per account unless enabled by the user or required/enforced by Admin/Super Admin.
+  if (sec?.totp_enforced && (!sec.totp_enabled || !sec.totp_secret_encrypted)) {
     if (enrollChallengeId && otpCode?.trim()) {
       const done = await completeAdminEnrollment(user, enrollChallengeId, otpCode);
       if (!done.ok) {
