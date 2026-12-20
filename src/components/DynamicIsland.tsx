@@ -598,6 +598,8 @@ export function DynamicIsland({
       ? { dot: "bg-emerald-400", label: "Live", Icon: Wifi }
       : realtimeStatus === "offline"
       ? { dot: "bg-rose-400", label: "Offline", Icon: WifiOff }
+      : realtimeStatus === "unavailable"
+      ? { dot: "bg-rose-500", label: "Unavailable", Icon: WifiOff }
       : { dot: "bg-amber-400 animate-pulse", label: "Sync", Icon: RefreshCw };
 
   return (

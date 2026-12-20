@@ -253,8 +253,8 @@ export function UserSecurityDialogs({
     setPwError(null);
     setPwSuccess(null);
 
-    if (newPassword.length < 8) {
-      setPwError("New password must be at least 8 characters long.");
+    if (newPassword.length < 10) {
+      setPwError("New password must be at least 10 characters long.");
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -408,13 +408,13 @@ export function UserSecurityDialogs({
             </div>
             <div>
               <label htmlFor="change-pw-new" className="block text-xs font-semibold text-slate-700">
-                New Password (minimum 8 characters)
+                New Password (minimum 10 characters)
               </label>
               <input
                 id="change-pw-new"
                 type="password"
                 autoComplete="new-password"
-                minLength={8}
+                minLength={10}
                 required
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}

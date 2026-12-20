@@ -6,6 +6,7 @@ import {
   verifyUserAccountPassword,
 } from "@/lib/server/auth";
 import { writeSystemAudit } from "@/lib/server/db";
+import { recordUserSecurityNotification } from "@/lib/server/notifications";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { execServiceQuery } from "@/lib/server/local-pg";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
@@ -51,6 +52,13 @@ export async function POST(req: NextRequest) {
 
     await writeSystemAudit(actor, "auth.password_updated", "profiles", actor.id, null, {
       email: actor.email,
+    });
+    await recordUserSecurityNotification({
+      userId: actor.id,
+      role: actor.role,
+      title: "Password Changed",
+      body: `Account password was updated for ${actor.email}.`,
+      severity: "warning",
     });
 
     return jsonNoStore({

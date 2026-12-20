@@ -18,22 +18,27 @@ import {
   Wifi,
   WifiOff,
   RefreshCw,
+  ServerCrash,
   Sun,
   Moon,
   ShieldCheck,
-  Trash2,
   User as UserIcon,
   X,
-  CheckCheck,
 } from "lucide-react";
 import type { SessionUser } from "@/lib/types";
 import {
   MAIN_ADMIN_APPROVAL_EVENT,
   type MainAdminApprovalRequestDetail,
 } from "@/lib/client/admin-approval";
+import { DEFAULT_TIMEZONE } from "@/lib/domain/time";
 import { useRealtimeSync, type RealtimeStatus } from "@/lib/client/use-realtime";
 import { useIslandPosition } from "@/lib/client/use-island-position";
 import { DynamicIsland } from "@/components/DynamicIsland";
+import { SmartHeader } from "@/components/SmartHeader";
+import {
+  NotificationCenterDialog,
+  type PortalNotificationRow,
+} from "@/components/NotificationCenterDialog";
 import { PersonalTwoFactorCard } from "@/components/auth/PersonalTwoFactorCard";
 import {
   UserSecurityDialogs,
@@ -46,17 +51,6 @@ interface NavItem {
   href: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-}
-
-interface NotificationRow {
-  id: string;
-  title: string;
-  body: string;
-  severity: "info" | "warning" | "critical";
-  link_path: string;
-  is_read: boolean;
-  email_dispatched: boolean;
-  created_at: string;
 }
 
 const ADMIN_TABS: NavItem[] = [
@@ -96,6 +90,17 @@ function SyncPill({ status }: { status: RealtimeStatus }) {
       </span>
     );
   }
+  if (status === "unavailable") {
+    return (
+      <span
+        data-testid="realtime-status"
+        className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/25 px-2.5 py-1 text-xs font-medium text-rose-100 border border-rose-500/45"
+      >
+        <ServerCrash className="h-3.5 w-3.5" />
+        Server Unavailable
+      </span>
+    );
+  }
   return (
     <span
       data-testid="realtime-status"
@@ -109,9 +114,11 @@ function SyncPill({ status }: { status: RealtimeStatus }) {
 
 export function PortalShell({
   user,
+  businessTimezone = DEFAULT_TIMEZONE,
   children,
 }: {
   user: SessionUser;
+  businessTimezone?: string;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -171,8 +178,12 @@ export function PortalShell({
 
   // Notifications Drawer
   const [notifOpen, setNotifOpen] = useState(false);
-  const [notifs, setNotifs] = useState<NotificationRow[]>([]);
+  const [notifs, setNotifs] = useState<PortalNotificationRow[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [readCount, setReadCount] = useState(0);
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [notifError, setNotifError] = useState<string | null>(null);
+  const [notifShowHistory, setNotifShowHistory] = useState(false);
   const [dispatchBusy, setDispatchBusy] = useState(false);
 
   // Account Self 2FA Security Modal (Admin & Staff)
@@ -207,28 +218,42 @@ export function PortalShell({
     return () => window.removeEventListener(MAIN_ADMIN_APPROVAL_EVENT, handler);
   }, []);
 
-  const loadNotifications = useCallback(async () => {
-    try {
-      const res = await fetch("/api/notifications", { cache: "no-store" });
-      if (!res.ok) return;
-      const json = (await res.json()) as {
-        notifications?: NotificationRow[];
-        unreadCount?: number;
-      };
-      setNotifs(json.notifications ?? []);
-      setUnreadCount(json.unreadCount ?? 0);
-    } catch {
-      // Non-blocking
-    }
-  }, []);
+  const loadNotifications = useCallback(
+    async (includeHistory = notifShowHistory) => {
+      setNotifLoading(true);
+      setNotifError(null);
+      try {
+        const qs = includeHistory ? "?includeArchived=1" : "";
+        const res = await fetch(`/api/notifications${qs}`, { cache: "no-store" });
+        const json = (await res.json()) as {
+          notifications?: PortalNotificationRow[];
+          unreadCount?: number;
+          readCount?: number;
+          error?: string;
+        };
+        if (!res.ok) {
+          setNotifError(json.error ?? "Failed to load notifications.");
+          return;
+        }
+        setNotifs(json.notifications ?? []);
+        setUnreadCount(json.unreadCount ?? 0);
+        setReadCount(json.readCount ?? 0);
+      } catch {
+        setNotifError("Unable to reach server while fetching notifications.");
+      } finally {
+        setNotifLoading(false);
+      }
+    },
+    [notifShowHistory]
+  );
 
   useEffect(() => {
-    void loadNotifications();
-  }, [loadNotifications]);
+    void loadNotifications(notifShowHistory);
+  }, [loadNotifications, notifShowHistory]);
 
   const tabs = user.role === "admin" ? ADMIN_TABS : STAFF_TABS;
 
-  const { status } = useRealtimeSync({
+  const { status, retryConnection } = useRealtimeSync({
     enabled: true,
     topics: ["transactions", "accounts", "daily_fx", "payouts", "transfers", "disputes", "entities"],
     onRefresh: (topic) => {
@@ -252,6 +277,33 @@ export function PortalShell({
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "mark_all_read" }),
+    });
+    await loadNotifications();
+  };
+
+  const markRead = async (id: string) => {
+    await fetch("/api/notifications", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, action: "mark_read" }),
+    });
+    await loadNotifications();
+  };
+
+  const archiveToggleNotification = async (id: string, currentlyArchived: boolean) => {
+    await fetch("/api/notifications", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, action: currentlyArchived ? "recover" : "archive" }),
+    });
+    await loadNotifications();
+  };
+
+  const deleteNotification = async (id: string) => {
+    await fetch("/api/notifications", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, action: "delete" }),
     });
     await loadNotifications();
   };
@@ -420,121 +472,44 @@ export function PortalShell({
 
       {/* Main Content Column */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        {/* Mobile Header */}
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-800 bg-[#0B1324] px-3 py-2.5 text-white lg:hidden">
-          <div className="min-w-0">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-teal-400">
-              Settlement Portal · {user.role.toUpperCase()}
-            </p>
-            <p className="truncate text-xs font-semibold text-white">{user.fullName}</p>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <SyncPill status={status} />
-            <button
-              type="button"
-              onClick={() => {
-                setNotifOpen(true);
-                void loadNotifications();
-              }}
-              aria-label="Mobile alerts"
-              className="relative inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg bg-slate-800 text-slate-100"
-            >
-              <Bell className="h-4 w-4" />
-              {unreadCount > 0 ? (
-                <span className="absolute -top-1 -right-1 rounded-full bg-rose-600 px-1 text-[9px] font-bold">
-                  {unreadCount}
-                </span>
-              ) : null}
-            </button>
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label="Mobile theme toggle"
-              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg bg-slate-800 text-slate-100"
-            >
-              {darkMode ? <Sun className="h-4 w-4 text-amber-300" /> : <Moon className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => setAccountOpen((o) => !o)}
-              aria-label="Account menu"
-              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-slate-800 px-2.5 text-xs font-medium text-slate-100"
-            >
-              Menu
-              <ChevronDown className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </header>
+        {/* Sticky Liquid Glass Smart Header (Synchronized across mobile, tablet, laptop & desktop) */}
+        <SmartHeader
+          user={user}
+          businessTimezone={businessTimezone}
+          realtimeStatus={status}
+          onRetryConnection={retryConnection}
+          unreadCount={unreadCount}
+          themePreference={themePreference}
+          onThemeChange={setTheme}
+          onOpenNotifications={() => {
+            setAccountOpen(false);
+            setNotifOpen(true);
+            void loadNotifications(notifShowHistory);
+          }}
+          onOpenDialog={openUserDialog}
+          onOpenTwoFactorModal={() => {
+            setAccountOpen(false);
+            setSecOpen(true);
+          }}
+        />
 
-        {accountOpen ? (
-          <div className="border-b border-slate-200 bg-white px-4 py-3 shadow-md lg:hidden">
-            <p className="text-xs text-slate-500 mb-2">{user.email}</p>
-            <div className="grid grid-cols-1 gap-1.5">
-              {user.role === "admin" ? (
-                <>
-                  <Link
-                    href="/admin/staff"
-                    onClick={() => setAccountOpen(false)}
-                    className="flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-800"
-                  >
-                    <Users className="h-4 w-4 text-teal-600" />
-                    Staff Management
-                  </Link>
-                  <Link
-                    href="/admin/audit"
-                    onClick={() => setAccountOpen(false)}
-                    className="flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-800"
-                  >
-                    <ClipboardList className="h-4 w-4 text-teal-600" />
-                    Audit Log
-                  </Link>
-                  <Link
-                    href="/admin/settings"
-                    onClick={() => setAccountOpen(false)}
-                    className="flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-800"
-                  >
-                    <Settings className="h-4 w-4 text-teal-600" />
-                    Settings &amp; Backups
-                  </Link>
-                </>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => openUserDialog("profile", "overview")}
-                className="flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-800"
-              >
-                <UserIcon className="h-4 w-4 text-teal-600" />
-                Profile, Sessions &amp; Dock
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAccountOpen(false);
-                  setSecOpen(true);
-                }}
-                className="flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-800"
-              >
-                <ShieldCheck className="h-4 w-4 text-teal-600" />
-                Google Auth &amp; 2FA Settings
-              </button>
-              <button
-                type="button"
-                onClick={() => openUserDialog("signout")}
-                className="flex min-h-[44px] items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 text-sm font-semibold text-rose-700"
-              >
-                <LogOut className="h-4 w-4" />
-                Sign Out
-              </button>
-            </div>
-          </div>
-        ) : null}
-
-        {status === "offline" ? (
+        {status === "offline" || status === "unavailable" ? (
           <div
             role="status"
-            className="bg-rose-600 px-4 py-2 text-center text-xs font-medium text-white"
+            className="mx-2 sm:mx-4 lg:mx-6 mt-2 rounded-xl bg-rose-600 px-4 py-2 text-center text-xs font-medium text-white flex flex-wrap items-center justify-center gap-2"
           >
-            You appear offline. Submissions require a live server connection; data will resync automatically once reconnected.
+            <span>
+              {status === "offline"
+                ? "You appear offline. Submissions require a live server connection; data will resync automatically once reconnected."
+                : "Server connection unavailable. Real-time sync is temporarily disrupted; submissions will resume when backend responds."}
+            </span>
+            <button
+              type="button"
+              onClick={retryConnection}
+              className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-white/25"
+            >
+              Retry
+            </button>
           </div>
         ) : null}
 
@@ -577,103 +552,30 @@ export function PortalShell({
         onOpenTwoFactorModal={() => setSecOpen(true)}
       />
 
-      {/* Notifications Drawer */}
-      {notifOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4" role="dialog" aria-modal="true" aria-label="Notifications and Reminders">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl max-h-[85vh] overflow-y-auto space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">Notifications &amp; Reminders</h2>
-                <p className="text-xs text-slate-500">
-                  Real-time pending settlement, low-balance, FX, and overdue deadline alerts.
-                </p>
-              </div>
-              <button type="button" onClick={() => setNotifOpen(false)}>
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {user.role === "admin" ? (
-                <button
-                  type="button"
-                  disabled={dispatchBusy}
-                  onClick={dispatchReminders}
-                  className="min-h-[36px] rounded-lg bg-teal-600 px-3 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
-                >
-                  {dispatchBusy ? "Scanning..." : "Scan & Dispatch Reminders"}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={markAllRead}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-300 px-3 text-xs font-medium text-slate-700"
-              >
-                <CheckCheck className="h-3.5 w-3.5" />
-                Mark All Read
-              </button>
-            </div>
-            <div className="divide-y divide-slate-100">
-              {notifs.length === 0 ? (
-                <p className="py-6 text-center text-xs text-slate-500">No notifications yet.</p>
-              ) : (
-                notifs.map((n) => (
-                  <div
-                    key={n.id}
-                    className={`py-3 text-xs space-y-1 ${n.is_read ? "opacity-70" : "font-medium"}`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`font-bold ${
-                          n.severity === "critical"
-                            ? "text-rose-700"
-                            : n.severity === "warning"
-                            ? "text-amber-800"
-                            : "text-slate-900"
-                        }`}
-                      >
-                        {n.title}
-                      </span>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {n.link_path ? (
-                          <Link
-                            href={n.link_path}
-                            onClick={() => setNotifOpen(false)}
-                            className="text-[11px] font-semibold text-teal-700 hover:underline"
-                          >
-                            Open &rarr;
-                          </Link>
-                        ) : null}
-                        {user.role === "admin" ? (
-                          <button
-                            type="button"
-                            aria-label={`Delete notification ${n.title}`}
-                            onClick={async () => {
-                              await fetch("/api/notifications", {
-                                method: "PATCH",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({ id: n.id, action: "delete" }),
-                              });
-                              await loadNotifications();
-                            }}
-                            className="inline-flex h-6 w-6 items-center justify-center rounded text-rose-600 hover:bg-rose-50"
-                            title="Delete notification"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-                    <p className="text-slate-600">{n.body}</p>
-                    {n.email_dispatched ? (
-                      <p className="text-[10px] text-emerald-700">Email/Webhook dispatched</p>
-                    ) : null}
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {/* Categorized Notification Center Drawer */}
+      <NotificationCenterDialog
+        open={notifOpen}
+        onClose={() => setNotifOpen(false)}
+        user={user}
+        businessTimezone={businessTimezone}
+        notifications={notifs}
+        unreadCount={unreadCount}
+        readCount={readCount}
+        loading={notifLoading}
+        error={notifError}
+        dispatchBusy={dispatchBusy}
+        showHistory={notifShowHistory}
+        onToggleHistory={(next) => {
+          setNotifShowHistory(next);
+          void loadNotifications(next);
+        }}
+        onRefresh={() => void loadNotifications(notifShowHistory)}
+        onDispatchReminders={dispatchReminders}
+        onMarkAllRead={markAllRead}
+        onMarkRead={markRead}
+        onArchiveToggle={archiveToggleNotification}
+        onDelete={deleteNotification}
+      />
 
       {/* 2FA & Account Security Modal */}
       {secOpen ? (

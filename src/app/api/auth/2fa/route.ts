@@ -7,6 +7,7 @@ import {
 } from "@/lib/server/auth";
 import { decryptSensitiveValue, encryptSensitiveValue } from "@/lib/server/crypto";
 import { writeSystemAudit } from "@/lib/server/db";
+import { recordUserSecurityNotification } from "@/lib/server/notifications";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { execServiceQuery } from "@/lib/server/local-pg";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
@@ -219,6 +220,13 @@ export async function POST(req: NextRequest) {
         email: target.email,
         configured_by_admin: !isSelf,
       });
+      await recordUserSecurityNotification({
+        userId: target.id,
+        role: target.role,
+        title: "Google Authenticator 2FA Enabled",
+        body: `Two-factor authentication is now active for ${target.email}.`,
+        severity: "info",
+      });
 
       return jsonNoStore({
         totpEnabled: true,
@@ -360,6 +368,13 @@ export async function POST(req: NextRequest) {
       await writeSystemAudit(actor, "auth.2fa_disabled", "profiles", target.id, null, {
         email: target.email,
         disabled_by_admin: !isSelf,
+      });
+      await recordUserSecurityNotification({
+        userId: target.id,
+        role: target.role,
+        title: "Google Authenticator 2FA Disabled",
+        body: `Two-factor authentication was disabled for ${target.email}${!isSelf ? ` by ${actor.email}` : ""}.`,
+        severity: "warning",
       });
       return jsonNoStore({ totpEnabled: false, totpEnforced: false, targetUserId: target.id });
     }

@@ -612,11 +612,16 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await adminPage.click('button[aria-label="Toggle dark mode"]');
 
     await adminPage.click('button[aria-label="Open notifications"]');
-    await expect(adminPage.locator('div[aria-label="Notifications and Reminders"]')).toBeVisible();
+    const notifModal = adminPage.locator('div[aria-label="Notifications and Reminders"]');
+    await expect(notifModal).toBeVisible();
     await adminPage.click('button:has-text("Scan & Dispatch Reminders")');
-    await expect(adminPage.locator('button[aria-label^="Delete notification"]').first()).toBeVisible();
+    await expect(notifModal.locator('button[aria-label^="Delete notification"]').first()).toBeVisible();
+    await expect(notifModal.locator('button:has-text("Chargebacks")')).toBeVisible();
+    await expect(notifModal.locator('button:has-text("Security")')).toBeVisible();
+    await expect(notifModal.locator('button:has-text("Unread")')).toBeVisible();
+    await expect(notifModal.locator('button:has-text("History")')).toBeVisible();
     await adminPage.locator('button[aria-label^="Delete notification"]').first().click();
-    await adminPage.locator('div[aria-label="Notifications and Reminders"] button').first().click();
+    await notifModal.locator("button").first().click();
 
     await adminPage.goto("/data-entry");
     await adminPage.click('button:has-text("Auto-Reconcile Statement")');
@@ -687,6 +692,7 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     for (const route of ["/dashboard", "/bank", "/data-entry", "/profit", "/chargeback"]) {
       await adminPage.goto(route);
       await expect(adminPage.locator("main h1").first()).toBeVisible();
+      await expect(adminPage.locator('[data-testid="smart-header"]')).toBeVisible();
       const overflow = await adminPage.evaluate(() => ({
         scrollWidth: document.documentElement.scrollWidth,
         clientWidth: document.documentElement.clientWidth,
@@ -695,6 +701,14 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
         overflow.clientWidth + 1
       );
     }
+
+    // Check Smart Header mobile Quick Menu holds Business Date/TZ & Theme Switcher without overflow
+    await adminPage.click('[data-testid="smart-header-menu-btn"]');
+    const mobileHeaderMenu = adminPage.locator('[data-testid="smart-header-menu"]');
+    await expect(mobileHeaderMenu).toBeVisible();
+    await expect(mobileHeaderMenu).toContainText("Asia/Kolkata");
+    await adminPage.keyboard.press("Escape");
+    await expect(mobileHeaderMenu).toHaveCount(0);
 
     // Check sticky mobile bottom bar was completely replaced by Liquid Glass Dynamic Island (5 Admin tabs, zero overflow)
     await expect(
@@ -813,6 +827,59 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await expect(signOutDialog).toBeVisible();
     await signOutDialog.locator('button:has-text("Stay Signed In")').click();
     await expect(signOutDialog).toHaveCount(0);
+
+    // 7B. Verify Smart Header on Desktop: Brand, Asia/Kolkata Clock, Theme Switcher, Scroll Shrink/Expand, and Backend Unavailable Handling
+    await adminPage.setViewportSize({ width: 1440, height: 900 });
+    await adminPage.goto("/dashboard");
+    const smartHeader = adminPage.locator('[data-testid="smart-header"]');
+    await expect(smartHeader).toBeVisible();
+    await expect(smartHeader).toContainText("Settlement Portal");
+    await expect(adminPage.locator('[data-testid="smart-header-clock"]')).toContainText("Asia/Kolkata");
+    await expect(adminPage.locator('[data-testid="smart-header-connection"]')).toContainText("Live");
+
+    // Smart Header 3-way Theme Switcher (Dark -> Light -> System)
+    await smartHeader.locator('button[aria-label="Dark theme"]').click();
+    await expect(adminPage.locator("html")).toHaveClass(/dark/);
+    await smartHeader.locator('button[aria-label="Light theme"]').click();
+    await expect(adminPage.locator("html")).not.toHaveClass(/dark/);
+
+    // Scroll down shrinks header (data-compact="true"); scroll up expands (data-compact="false")
+    await adminPage.evaluate(() => {
+      document.body.style.minHeight = "2400px";
+      window.scrollTo({ top: 0, behavior: "instant" });
+    });
+    await expect(smartHeader).toHaveAttribute("data-compact", "false");
+    await adminPage.evaluate(() => window.scrollTo({ top: 320, behavior: "instant" }));
+    await expect(smartHeader).toHaveAttribute("data-compact", "true");
+    await adminPage.evaluate(() => {
+      window.scrollTo({ top: 40, behavior: "instant" });
+      document.body.style.minHeight = "";
+    });
+    await adminPage.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await expect(smartHeader).toHaveAttribute("data-compact", "false");
+
+    // Verify Server Unavailable state never falsely displays Live
+    const unavailContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await unavailContext.addCookies(await adminContext.cookies());
+    const unavailPage = await unavailContext.newPage();
+    await unavailPage.route("**/api/health", (route) =>
+      route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false }) })
+    );
+    await unavailPage.route("**/api/realtime", (route) => route.abort());
+    await unavailPage.goto("/dashboard");
+    await expect(unavailPage.locator('[data-testid="smart-header-connection"]')).toContainText("Server Unavailable");
+    await unavailPage.unrouteAll();
+    await unavailPage.click('[data-testid="smart-header-connection"]');
+    await expect(unavailPage.locator('[data-testid="smart-header-connection"]')).toContainText("Live");
+    await unavailContext.close();
+
+    // Verify Staff Smart Header hides Admin-only items in Quick Menu
+    await staffPage.click('[data-testid="smart-header-menu-btn"]');
+    const staffHeaderMenu = staffPage.locator('[data-testid="smart-header-menu"]');
+    await expect(staffHeaderMenu).toBeVisible();
+    await expect(staffHeaderMenu).not.toContainText("Staff Management");
+    await expect(staffHeaderMenu).not.toContainText("Audit Log");
+    await staffPage.keyboard.press("Escape");
 
     // Verify Staff Dynamic Island hides Admin items strictly on both Mobile and Desktop
     await expect(staffPage.locator('[data-testid="island-tab-bank"]')).toBeVisible();

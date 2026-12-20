@@ -6,6 +6,7 @@ import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { execServiceQuery, queryWithActor } from "@/lib/server/local-pg";
 import { broadcastLocalRealtimeSignal } from "@/lib/server/realtime-bus";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
+import { classifyNotificationCategory, type NotificationCategory } from "@/lib/server/notifications";
 import { createSupabaseAdminClient, createSupabaseServerClient } from "@/lib/server/supabase";
 
 const PatchNotifSchema = z.object({
@@ -27,13 +28,29 @@ export async function GET(req: NextRequest) {
          FROM public.notifications
          WHERE ($1::boolean OR archived_at IS NULL)
          ORDER BY (archived_at IS NOT NULL), is_read ASC, created_at DESC
-         LIMIT 60`,
+         LIMIT 100`,
         [includeArchived]
       );
-      const rows = res.rows;
+      const rows = res.rows.map((r) => ({
+        ...r,
+        category: classifyNotificationCategory(String(r.kind ?? "system")),
+      }));
+      const activeRows = rows.filter((r) => !("archived_at" in r && r.archived_at));
+      const categoryCounts: Record<NotificationCategory, number> = {
+        transaction: 0,
+        settlement: 0,
+        security: 0,
+        chargeback: 0,
+        system: 0,
+      };
+      for (const r of rows) {
+        categoryCounts[r.category] += 1;
+      }
       return jsonNoStore({
         notifications: rows,
-        unreadCount: rows.filter((r) => !r.is_read && !r.archived_at).length,
+        unreadCount: activeRows.filter((r) => !("is_read" in r && r.is_read)).length,
+        readCount: activeRows.filter((r) => Boolean("is_read" in r && r.is_read)).length,
+        categoryCounts,
       });
     }
 
@@ -45,15 +62,31 @@ export async function GET(req: NextRequest) {
       )
       .order("is_read", { ascending: true })
       .order("created_at", { ascending: false })
-      .limit(60);
+      .limit(100);
     if (!includeArchived) q = q.is("archived_at", null);
 
     const { data, error } = await q;
     if (error) throw new Error(error.message);
-    const rows = data ?? [];
+    const rows = (data ?? []).map((r) => ({
+      ...r,
+      category: classifyNotificationCategory(String(r.kind ?? "system")),
+    }));
+    const activeRows = rows.filter((r) => !r.archived_at);
+    const categoryCounts: Record<NotificationCategory, number> = {
+      transaction: 0,
+      settlement: 0,
+      security: 0,
+      chargeback: 0,
+      system: 0,
+    };
+    for (const r of rows) {
+      categoryCounts[r.category] += 1;
+    }
     return jsonNoStore({
       notifications: rows,
-      unreadCount: rows.filter((r) => !r.is_read && !r.archived_at).length,
+      unreadCount: activeRows.filter((r) => !r.is_read).length,
+      readCount: activeRows.filter((r) => r.is_read).length,
+      categoryCounts,
     });
   } catch (err) {
     return handleApiError(err);
@@ -192,6 +225,91 @@ export async function POST() {
         body: `Transactions pending >24h: ${summary.alerts.stuck_pending_24h.slice(0, 5).map((t) => t.utr).join(", ")}`,
         severity: "warning",
         linkPath: "/data-entry",
+      });
+    }
+
+    // Check real chargebacks with upcoming/overdue response deadlines & pending settlement approvals
+    let urgentDisputeUtrs: string[] = [];
+    let pendingSettlementCount = 0;
+    let securityEventCount = 0;
+    const deadlineCutoffIso = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const securitySinceIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+    if (isLocalDevDbMode()) {
+      const [dispRes, settleRes, secRes] = await Promise.all([
+        execServiceQuery<{ original_utr: string }>(
+          `SELECT original_utr FROM public.disputes
+           WHERE archived_at IS NULL AND status IN ('open', 'deducted_from_merchant')
+             AND response_deadline IS NOT NULL AND response_deadline <= $1::date
+           ORDER BY response_deadline ASC LIMIT 5`,
+          [deadlineCutoffIso]
+        ),
+        execServiceQuery<{ cnt: number }>(
+          `SELECT COUNT(*)::integer AS cnt FROM public.payout_requests WHERE status = 'pending_approval'`
+        ),
+        execServiceQuery<{ cnt: number }>(
+          `SELECT COUNT(*)::integer AS cnt FROM public.audit_events
+           WHERE created_at >= $1::timestamptz AND (action LIKE 'auth.2fa_%' OR action LIKE 'auth.password_%' OR action LIKE 'settings.%')`,
+          [securitySinceIso]
+        ),
+      ]);
+      urgentDisputeUtrs = dispRes.rows.map((r) => r.original_utr);
+      pendingSettlementCount = settleRes.rows[0]?.cnt ?? 0;
+      securityEventCount = secRes.rows[0]?.cnt ?? 0;
+    } else {
+      const admin = createSupabaseAdminClient();
+      const [dispRes, settleRes, secRes] = await Promise.all([
+        admin
+          .from("disputes")
+          .select("original_utr")
+          .is("archived_at", null)
+          .in("status", ["open", "deducted_from_merchant"])
+          .not("response_deadline", "is", null)
+          .lte("response_deadline", deadlineCutoffIso)
+          .limit(5),
+        admin
+          .from("payout_requests")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "pending_approval"),
+        admin
+          .from("audit_events")
+          .select("id", { count: "exact", head: true })
+          .gte("created_at", securitySinceIso)
+          .or("action.like.auth.2fa_%,action.like.auth.password_%,action.like.settings.%"),
+      ]);
+      urgentDisputeUtrs = (dispRes.data ?? []).map((r) => String(r.original_utr));
+      pendingSettlementCount = settleRes.count ?? 0;
+      securityEventCount = secRes.count ?? 0;
+    }
+
+    if (urgentDisputeUtrs.length > 0) {
+      newAlerts.push({
+        role: "all",
+        kind: "chargeback_deadline",
+        title: `Chargeback Deadlines Due/Overdue (${urgentDisputeUtrs.length})`,
+        body: `Review open chargeback evidence deadlines for UTR(s): ${urgentDisputeUtrs.join(", ")}.`,
+        severity: "critical",
+        linkPath: "/chargeback",
+      });
+    }
+    if (pendingSettlementCount > 0) {
+      newAlerts.push({
+        role: "admin",
+        kind: "settlement_pending",
+        title: `Pending Settlement Approvals (${pendingSettlementCount})`,
+        body: `${pendingSettlementCount} payout / bulk settlement request(s) awaiting Main/Admin approval.`,
+        severity: "warning",
+        linkPath: "/dashboard",
+      });
+    }
+    if (securityEventCount > 0) {
+      newAlerts.push({
+        role: "admin",
+        kind: "security_alert",
+        title: `Recent Security & Governance Changes (${securityEventCount})`,
+        body: `${securityEventCount} 2FA, password, or settings audit event(s) recorded in the last 24 hours.`,
+        severity: "info",
+        linkPath: "/admin/audit",
       });
     }
 

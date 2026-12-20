@@ -24,6 +24,7 @@ import { checkRateLimit, resetRateLimit } from "@/lib/server/rate-limit";
 import { generateProfitPdf } from "@/lib/domain/pdf";
 import { detectSuspiciousTransactions, matchBankStatementLines } from "@/lib/domain/anomaly";
 import { generateBackupCodes, generateTotpCode, generateTotpSecret, hashOtpValue, verifyTotpCode } from "@/lib/server/totp";
+import { classifyNotificationCategory } from "@/lib/server/notifications";
 import {
   clampIslandPosition,
   computeSubmenuPlacement,
@@ -348,5 +349,15 @@ describe("File Magic Bytes & WhatsApp Redaction", () => {
     expect(computeSubmenuPlacement({ x: 1200, y: 300 }, viewport, { width: 64, height: 340 }, "vertical")).toBe("left");
     expect(computeSubmenuPlacement({ x: 380, y: 720 }, viewport, island, "horizontal")).toBe("above");
     expect(computeSubmenuPlacement({ x: 380, y: 12 }, viewport, island, "horizontal")).toBe("below");
+  });
+
+  it("classifies backend notification kinds into transaction, settlement, chargeback, security, and system categories", () => {
+    expect(classifyNotificationCategory("pending_reminder")).toBe("transaction");
+    expect(classifyNotificationCategory("missing_fx")).toBe("transaction");
+    expect(classifyNotificationCategory("low_balance")).toBe("settlement");
+    expect(classifyNotificationCategory("settlement_pending")).toBe("settlement");
+    expect(classifyNotificationCategory("chargeback_deadline")).toBe("chargeback");
+    expect(classifyNotificationCategory("security_alert")).toBe("security");
+    expect(classifyNotificationCategory("digest_ok")).toBe("system");
   });
 });

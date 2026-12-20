@@ -1,6 +1,8 @@
 import { redirect } from "next/navigation";
 import { PortalShell } from "@/components/PortalShell";
+import { DEFAULT_TIMEZONE } from "@/lib/domain/time";
 import { getSessionUser, hasAnyProfiles } from "@/lib/server/auth";
+import { getAppSettings } from "@/lib/server/db";
 
 export const dynamic = "force-dynamic";
 
@@ -22,5 +24,19 @@ export default async function PortalLayout({
     redirect("/login");
   }
 
-  return <PortalShell user={user}>{children}</PortalShell>;
+  let businessTimezone = DEFAULT_TIMEZONE;
+  try {
+    const settings = await getAppSettings(user);
+    if (settings?.business_timezone) {
+      businessTimezone = settings.business_timezone;
+    }
+  } catch {
+    businessTimezone = DEFAULT_TIMEZONE;
+  }
+
+  return (
+    <PortalShell user={user} businessTimezone={businessTimezone}>
+      {children}
+    </PortalShell>
+  );
 }

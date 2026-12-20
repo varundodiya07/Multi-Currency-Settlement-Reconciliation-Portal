@@ -146,10 +146,92 @@ html.dark .liquid-glass-panel {
   animation: island-pop-in 240ms cubic-bezier(0.22, 1.22, 0.36, 1);
 }
 
+/* Liquid Glass Smart Top Header */
+.liquid-glass-header {
+  position: relative;
+  overflow: visible;
+  background: linear-gradient(
+    135deg,
+    rgba(11, 19, 36, 0.88) 0%,
+    rgba(15, 31, 61, 0.82) 56%,
+    rgba(13, 66, 65, 0.84) 100%
+  );
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(22px) saturate(185%);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow:
+    0 16px 38px -14px rgba(6, 11, 22, 0.45),
+    0 4px 14px -4px rgba(13, 148, 136, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(20, 184, 166, 0.16);
+  transition:
+    padding 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms ease,
+    background-color 260ms ease,
+    border-color 260ms ease;
+}
+
+.liquid-glass-header-compact {
+  background: linear-gradient(
+    135deg,
+    rgba(11, 19, 36, 0.94) 0%,
+    rgba(15, 31, 61, 0.9) 56%,
+    rgba(13, 66, 65, 0.9) 100%
+  );
+  box-shadow:
+    0 14px 32px -12px rgba(6, 11, 22, 0.56),
+    0 2px 10px -2px rgba(13, 148, 136, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+html.dark .liquid-glass-header {
+  background: linear-gradient(
+    135deg,
+    rgba(6, 11, 22, 0.92) 0%,
+    rgba(11, 23, 44, 0.88) 56%,
+    rgba(9, 49, 49, 0.88) 100%
+  );
+  border-color: rgba(45, 212, 191, 0.24);
+}
+
+@keyframes liquid-sheen-sweep {
+  0%,
+  100% {
+    transform: translateX(-45%);
+    opacity: 0.22;
+  }
+  50% {
+    transform: translateX(45%);
+    opacity: 0.38;
+  }
+}
+
+.liquid-glass-sheen {
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.11) 48%,
+    rgba(45, 212, 191, 0.08) 56%,
+    transparent 80%
+  );
+  animation: liquid-sheen-sweep 14s ease-in-out infinite;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .liquid-glass-header,
+  .liquid-glass-header-compact {
+    background: #0b1324 !important;
+    border-color: #14b8a6 !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .liquid-glass-island,
+  .liquid-glass-header,
+  .liquid-glass-sheen,
   .island-panel-animate {
     transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
+    animation: none !important;
   }
 }
