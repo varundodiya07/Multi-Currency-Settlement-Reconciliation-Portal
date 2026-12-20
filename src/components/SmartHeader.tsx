@@ -522,7 +522,7 @@ export function SmartHeader({
                   role="menu"
                   aria-label="Smart Header Quick Access"
                   data-testid="smart-header-menu"
-                  className="liquid-glass-panel island-panel-animate absolute right-0 top-full mt-2 w-[min(calc(100vw-24px),300px)] rounded-2xl p-2.5 text-slate-100 z-50 space-y-2"
+                  className="liquid-glass-panel island-panel-animate glass-scrollbar absolute right-0 top-full mt-2 w-[min(calc(100vw-24px),300px)] max-h-[min(75dvh,540px)] overflow-y-auto overscroll-contain rounded-2xl p-2.5 text-slate-100 z-50 space-y-2"
                 >
                   {/* Compact Account & Business Time summary */}
                   <div className="rounded-xl bg-white/5 px-3 py-2 border border-white/10 space-y-1">

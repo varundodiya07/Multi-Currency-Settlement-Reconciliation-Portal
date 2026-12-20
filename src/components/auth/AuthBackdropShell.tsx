@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { Moon, Sun } from "lucide-react";
 
 interface MedallionProps {
   symbol: string;
@@ -60,6 +61,7 @@ function CurrencyMedallion({ symbol, className = "" }: MedallionProps) {
           fill={`url(#coin-bg-${symbol.charCodeAt(0)})`}
           stroke="#CBD8F6"
           strokeWidth="2.5"
+          className="auth-coin-rim"
         />
         <circle
           cx={cx}
@@ -107,6 +109,7 @@ function CurrencyMedallion({ symbol, className = "" }: MedallionProps) {
           stroke="#1040D8"
           strokeOpacity="0.45"
           strokeWidth="1.25"
+          className="auth-coin-core"
         />
 
         {/* Currency glyph */}
@@ -118,6 +121,7 @@ function CurrencyMedallion({ symbol, className = "" }: MedallionProps) {
           fontSize="40"
           fontWeight="600"
           fontFamily="ui-sans-serif, system-ui, -apple-system, sans-serif"
+          className="auth-coin-glyph"
         >
           {symbol}
         </text>
@@ -178,6 +182,27 @@ export function AuthBackdropShell({
   maxWidthClass = "max-w-[440px]",
   topAction,
 }: AuthBackdropShellProps) {
+  const [dark, setDark] = useState(false);
+
+  useEffect(() => {
+    try {
+      setDark(document.documentElement.classList.contains("dark"));
+    } catch {
+      // Ignore DOM access issues
+    }
+  }, []);
+
+  const toggleTheme = () => {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.classList.toggle("dark", next);
+    try {
+      localStorage.setItem("portal_theme", next ? "dark" : "light");
+    } catch {
+      // Ignore storage error
+    }
+  };
+
   return (
     <div className="portal-glass-surface auth-glass-shell auth-glass-backdrop relative flex min-h-screen w-full flex-col justify-between overflow-x-hidden px-4 py-6 sm:px-8 sm:py-8">
       {/* Flowing cobalt-blue vector guilloche wave ribbons & dashed orbital paths */}
@@ -188,19 +213,19 @@ export function AuthBackdropShell({
         className="pointer-events-none absolute inset-0 h-full w-full select-none"
         fill="none"
       >
-        <g stroke="#1040D8" strokeWidth="0.95">
+        <g stroke="#1040D8" strokeWidth="0.95" className="auth-wave-group">
           {PRIMARY_WAVE_LINES.map((line, i) => (
             <path key={`pw-${i}`} d={line.d} strokeOpacity={line.opacity} />
           ))}
         </g>
 
-        <g stroke="#1D4ED8" strokeWidth="0.8">
+        <g stroke="#1D4ED8" strokeWidth="0.8" className="auth-wave-group">
           {SECONDARY_WAVE_LINES.map((line, i) => (
             <path key={`sw-${i}`} d={line.d} strokeOpacity={line.opacity} />
           ))}
         </g>
 
-        <g stroke="#2563EB" strokeWidth="0.75">
+        <g stroke="#2563EB" strokeWidth="0.75" className="auth-wave-group">
           {ACCENT_TOP_LINES.map((line, i) => (
             <path key={`tw-${i}`} d={line.d} strokeOpacity={line.opacity} />
           ))}
@@ -213,6 +238,7 @@ export function AuthBackdropShell({
           strokeOpacity="0.45"
           strokeWidth="1.25"
           strokeDasharray="4 6"
+          className="auth-wave-orbit"
         />
         <path
           d="M 965 245 Q 1120 120 1220 35"
@@ -220,6 +246,7 @@ export function AuthBackdropShell({
           strokeOpacity="0.45"
           strokeWidth="1.25"
           strokeDasharray="4 6"
+          className="auth-wave-orbit"
         />
         <path
           d="M 1075 495 Q 1245 550 1385 680"
@@ -227,6 +254,7 @@ export function AuthBackdropShell({
           strokeOpacity="0.4"
           strokeWidth="1.25"
           strokeDasharray="4 6"
+          className="auth-wave-orbit"
         />
         <path
           d="M 290 885 Q 520 820 715 710"
@@ -234,6 +262,7 @@ export function AuthBackdropShell({
           strokeOpacity="0.4"
           strokeWidth="1.25"
           strokeDasharray="4 6"
+          className="auth-wave-orbit"
         />
 
         {/* Orbital blue dots */}
@@ -261,10 +290,28 @@ export function AuthBackdropShell({
       </div>
 
       {/* Top minimal utility row — intentionally no brand logo or trademark */}
-      <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between min-h-[28px]">
+      <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between min-h-[36px]">
         <div className="text-xs font-medium tracking-wide text-slate-500">
           {topAction ?? null}
         </div>
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={dark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-slate-200 bg-white/85 px-3 text-xs font-semibold text-slate-700 hover:bg-white shadow-xs"
+        >
+          {dark ? (
+            <>
+              <Sun className="h-3.5 w-3.5 text-amber-300" />
+              <span>Light Mode</span>
+            </>
+          ) : (
+            <>
+              <Moon className="h-3.5 w-3.5 text-teal-700" />
+              <span>AMOLED Dark</span>
+            </>
+          )}
+        </button>
       </header>
 
       {/* Main Centered Frosted Glass Card */}

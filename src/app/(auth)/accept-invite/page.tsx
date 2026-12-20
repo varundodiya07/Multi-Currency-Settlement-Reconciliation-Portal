@@ -486,17 +486,7 @@ function AcceptInviteInner() {
 
 export default function AcceptInvitePage() {
   return (
-    <Suspense
-      fallback={
-        <div
-          className="min-h-screen"
-          style={{
-            background:
-              "radial-gradient(circle at 50% 42%, #FFFDF9 0%, #FAF7F0 54%, #F2EEE4 100%)",
-          }}
-        />
-      }
-    >
+    <Suspense fallback={<div className="min-h-screen auth-glass-backdrop" />}>
       <AcceptInviteInner />
     </Suspense>
   );
