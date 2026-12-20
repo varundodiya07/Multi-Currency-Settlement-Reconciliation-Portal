@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CalendarDays,
@@ -87,12 +87,21 @@ interface SettingsData {
   currencies: CurrencyConfig[];
 }
 
-export function SettingsClient({ isMainAdmin }: { isMainAdmin: boolean }) {
-  const [data, setData] = useState<SettingsData | null>(null);
-  const [loading, setLoading] = useState(true);
+export function SettingsClient({
+  isMainAdmin,
+  initialData = null,
+}: {
+  isMainAdmin: boolean;
+  initialData?: SettingsData | null;
+}) {
+  const [data, setData] = useState<SettingsData | null>(initialData);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
-  const [tz, setTz] = useState("Asia/Kolkata");
-  const [ttl, setTtl] = useState("60");
+  const [tz, setTz] = useState(initialData?.settings.business_timezone ?? "Asia/Kolkata");
+  const [ttl, setTtl] = useState(
+    String(initialData?.settings.default_signed_url_ttl_seconds ?? 60)
+  );
+  const skipInitialLoadRef = useRef(Boolean(initialData));
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [symbol, setSymbol] = useState("");
@@ -266,7 +275,17 @@ export function SettingsClient({ isMainAdmin }: { isMainAdmin: boolean }) {
   }, []);
 
   useEffect(() => {
-    void load();
+    if (initialData) {
+      writeFastCache("admin:settings", initialData);
+    }
+  }, [initialData]);
+
+  useEffect(() => {
+    if (skipInitialLoadRef.current) {
+      skipInitialLoadRef.current = false;
+    } else {
+      void load();
+    }
     void loadDiagnostics();
     void loadBackups();
     void loadMasterPinStatus();

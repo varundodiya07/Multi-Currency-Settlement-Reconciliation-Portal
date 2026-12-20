@@ -212,6 +212,7 @@ export function DataEntryClient({
   const [totalCount, setTotalCount] = useState(initialLedger?.total_count ?? 0);
   const [page, setPage] = useState(1);
   const [searchQ, setSearchQ] = useState("");
+  const [debouncedSearchQ, setDebouncedSearchQ] = useState("");
   const [filterCurrency, setFilterCurrency] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
   const [filterTag, setFilterTag] = useState("");
@@ -334,7 +335,7 @@ export function DataEntryClient({
   const loadLedger = useCallback(async () => {
     setLedgerError(null);
     const qs = new URLSearchParams({ page: String(page), pageSize: "15" });
-    if (searchQ.trim()) qs.set("q", searchQ.trim());
+    if (debouncedSearchQ.trim()) qs.set("q", debouncedSearchQ.trim());
     if (filterCurrency) qs.set("currency", filterCurrency);
     if (filterStatus) qs.set("status", filterStatus);
     if (filterTag) qs.set("reconciliationTag", filterTag);
@@ -368,7 +369,7 @@ export function DataEntryClient({
     } finally {
       setLedgerLoading(false);
     }
-  }, [page, searchQ, filterCurrency, filterStatus, filterTag, filterFrom, filterTo, isAdmin, showRemovedTx]);
+  }, [page, debouncedSearchQ, filterCurrency, filterStatus, filterTag, filterFrom, filterTo, isAdmin, showRemovedTx]);
 
   useEffect(() => {
     if (initialBoot) writeFastCache("data-entry:boot", initialBoot);
@@ -425,11 +426,23 @@ export function DataEntryClient({
   }, []);
 
   useEffect(() => {
+    const trimmed = searchQ.trim();
+    if (!trimmed) {
+      setDebouncedSearchQ("");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchQ(searchQ);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [searchQ]);
+
+  useEffect(() => {
     void loadAnomalies();
     if (
       skipInitialLedgerRef.current &&
       page === 1 &&
-      !searchQ.trim() &&
+      !debouncedSearchQ.trim() &&
       !filterCurrency &&
       !filterStatus &&
       !filterTag &&
@@ -445,7 +458,7 @@ export function DataEntryClient({
     loadLedger,
     loadAnomalies,
     page,
-    searchQ,
+    debouncedSearchQ,
     filterCurrency,
     filterStatus,
     filterTag,
@@ -2272,7 +2285,7 @@ export function DataEntryClient({
           </div>
         ) : null}
 
-        {ledgerLoading ? (
+        {ledgerLoading && rows.length === 0 ? (
           <div className="p-4">
             <LoadingPanel label="Searching transactions..." />
           </div>

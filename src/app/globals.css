@@ -750,6 +750,20 @@ html.dark .liquid-glass-header {
   }
 }
 
+@keyframes skeleton-delay-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.skeleton-deferred {
+  opacity: 0;
+  animation: skeleton-delay-reveal 120ms ease-out 150ms forwards;
+}
+
 .skeleton-block {
   position: relative;
   overflow: hidden;
@@ -784,11 +798,15 @@ html.dark .skeleton-block::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .skeleton-deferred {
+    opacity: 1 !important;
+  }
   .liquid-glass-island,
   .liquid-glass-header,
   .liquid-glass-sidebar,
   .liquid-glass-sheen,
   .island-panel-animate,
+  .skeleton-deferred,
   .skeleton-block::after,
   .portal-glass-surface :is(button, a, tbody tr) {
     transition-duration: 0.01ms !important;

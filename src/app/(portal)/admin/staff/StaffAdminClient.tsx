@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   UserPlus,
@@ -102,26 +102,44 @@ export function StaffAdminClient({
   currentUserIsMainAdmin,
   currentUserIsSuperAdmin = false,
   currentUserPermissions,
+  initialData = null,
 }: {
   currentUserId: string;
   currentUserIsMainAdmin: boolean;
   currentUserIsSuperAdmin?: boolean;
   currentUserPermissions?: UserPermissions;
+  initialData?: {
+    users: StaffUserRow[];
+    mainAdminTotpEnabled: boolean;
+    actorCapabilities?: ActorCapabilities;
+  } | null;
 }) {
   const router = useRouter();
-  const [users, setUsers] = useState<StaffUserRow[]>([]);
-  const [mainAdminTotpEnabled, setMainAdminTotpEnabled] = useState(true);
-  const [actorCaps, setActorCaps] = useState<ActorCapabilities>({
-    isMainAdmin: currentUserIsMainAdmin,
-    isSuperAdmin: currentUserIsSuperAdmin || currentUserIsMainAdmin,
-    accountTier: currentUserIsSuperAdmin || currentUserIsMainAdmin ? "super_admin" : "admin",
-    permissions: normalizePermissions(
-      currentUserIsSuperAdmin || currentUserIsMainAdmin ? "super_admin" : "admin",
-      currentUserPermissions
-    ),
+  const [users, setUsers] = useState<StaffUserRow[]>(initialData?.users ?? []);
+  const [mainAdminTotpEnabled, setMainAdminTotpEnabled] = useState(
+    initialData ? Boolean(initialData.mainAdminTotpEnabled) : true
+  );
+  const [actorCaps, setActorCaps] = useState<ActorCapabilities>(() => {
+    if (initialData?.actorCapabilities) {
+      return {
+        ...initialData.actorCapabilities,
+        permissions: normalizePermissions(
+          initialData.actorCapabilities.accountTier,
+          initialData.actorCapabilities.permissions
+        ),
+      };
+    }
+    const fallbackTier = currentUserIsSuperAdmin || currentUserIsMainAdmin ? "super_admin" : "admin";
+    return {
+      isMainAdmin: currentUserIsMainAdmin,
+      isSuperAdmin: currentUserIsSuperAdmin || currentUserIsMainAdmin,
+      accountTier: fallbackTier,
+      permissions: normalizePermissions(fallbackTier, currentUserPermissions),
+    };
   });
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
+  const skipInitialLoadRef = useRef(Boolean(initialData));
 
   // Invite form state
   const [staffCode, setStaffCode] = useState("");
@@ -274,6 +292,19 @@ export function StaffAdminClient({
   }, []);
 
   useEffect(() => {
+    if (!initialData) return;
+    writeFastCache("admin:staff", {
+      users: initialData.users ?? [],
+      mainAdminTotpEnabled: Boolean(initialData.mainAdminTotpEnabled),
+      actorCapabilities: initialData.actorCapabilities,
+    });
+  }, [initialData]);
+
+  useEffect(() => {
+    if (skipInitialLoadRef.current) {
+      skipInitialLoadRef.current = false;
+      return;
+    }
     void loadUsers();
   }, [loadUsers]);
 
@@ -1142,7 +1173,7 @@ export function StaffAdminClient({
         ) : null}
       </section>
 
-      {loading ? (
+      {loading && users.length === 0 ? (
         <AdminTableSkeleton />
       ) : (
         <section id="governance-roles" className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">

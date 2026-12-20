@@ -136,17 +136,14 @@ export function DynamicIsland({
   const submenuRef = useRef<HTMLDivElement | null>(null);
 
   const [openMenu, setOpenMenu] = useState<IslandMenuId | null>(null);
-  const [navBusyId, setNavBusyId] = useState<string | null>(null);
   const lastOpenedMenuRef = useRef<IslandMenuId | null>(null);
 
   const navigateTo = useCallback(
-    (actionId: string, href: string) => {
+    (_actionId: string, href: string) => {
       triggerSubtleHaptic();
-      setNavBusyId(actionId);
       setOpenMenu(null);
       router.push(href);
       dispatchPortalDeepLink(href);
-      window.setTimeout(() => setNavBusyId(null), 350);
     },
     [router]
   );
@@ -487,6 +484,31 @@ export function DynamicIsland({
     () => navGroups.find((g) => g.id === openMenu) ?? null,
     [navGroups, openMenu]
   );
+
+  // Prefetch submenu routes on expand so tab clicks open without delay
+  useEffect(() => {
+    if (!activeGroup) return;
+    const seen = new Set<string>();
+    const paths: string[] = [];
+    if (activeGroup.href) {
+      const base = activeGroup.href.split("#")[0];
+      if (base && !seen.has(base)) {
+        seen.add(base);
+        paths.push(base);
+      }
+    }
+    for (const item of activeGroup.items) {
+      if (!item.href) continue;
+      const base = item.href.split("#")[0];
+      if (base && !seen.has(base)) {
+        seen.add(base);
+        paths.push(base);
+      }
+    }
+    for (const p of paths) {
+      router.prefetch(p);
+    }
+  }, [activeGroup, router]);
 
   // Close on Escape and return focus cleanly to the button that opened the submenu
   useEffect(() => {
@@ -867,10 +889,6 @@ export function DynamicIsland({
                     >
                       {group.label}
                     </span>
-                  ) : null}
-
-                  {navBusyId?.startsWith(group.id) ? (
-                    <span className="h-1.5 w-1.5 rounded-full bg-teal-300 animate-ping" />
                   ) : null}
                 </button>
 

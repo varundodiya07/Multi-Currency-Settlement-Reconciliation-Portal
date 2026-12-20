@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Eye, Users, X } from "lucide-react";
 import { readFastCache, writeFastCache } from "@/lib/client/fast-cache";
 import { formatDisplayDateTime } from "@/lib/domain/time";
@@ -8,29 +8,45 @@ import type { AuditEventRow } from "@/lib/types";
 import { AdminTableSkeleton } from "@/components/Skeletons";
 import { EmptyState, ErrorBanner } from "@/components/StateViews";
 
-export function AuditLogClient() {
-  const [rows, setRows] = useState<AuditEventRow[]>([]);
-  const [total, setTotal] = useState(0);
+interface AuditUserActivityRow {
+  actor_email: string;
+  actor_role: string;
+  total_actions: number;
+  login_count: number;
+  last_active_at: string;
+}
+
+export function AuditLogClient({
+  initialData = null,
+}: {
+  initialData?: {
+    rows: AuditEventRow[];
+    total_count: number;
+    business_timezone?: string;
+    user_activity?: AuditUserActivityRow[];
+  } | null;
+}) {
+  const [rows, setRows] = useState<AuditEventRow[]>(initialData?.rows ?? []);
+  const [total, setTotal] = useState(initialData?.total_count ?? 0);
   const [page, setPage] = useState(1);
   const [action, setAction] = useState("");
   const [recordType, setRecordType] = useState("");
   const [actorEmail, setActorEmail] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [diffRow, setDiffRow] = useState<AuditEventRow | null>(null);
-  const [timezoneLabel, setTimezoneLabel] = useState("Asia/Kolkata");
-  const [userActivity, setUserActivity] = useState<
-    Array<{
-      actor_email: string;
-      actor_role: string;
-      total_actions: number;
-      login_count: number;
-      last_active_at: string;
-    }>
-  >([]);
+  const [timezoneLabel, setTimezoneLabel] = useState(
+    initialData?.business_timezone || "Asia/Kolkata"
+  );
+  const [userActivity, setUserActivity] = useState<AuditUserActivityRow[]>(
+    initialData?.user_activity ?? []
+  );
+  const latestRowsLenRef = useRef(rows.length);
+  latestRowsLenRef.current = rows.length;
+  const skipInitialRef = useRef(Boolean(initialData));
 
   const loadAudit = useCallback(async () => {
     setError(null);
@@ -45,7 +61,7 @@ export function AuditLogClient() {
     const cached = readFastCache<{
       rows: AuditEventRow[];
       total_count: number;
-      user_activity: typeof userActivity;
+      user_activity: AuditUserActivityRow[];
       business_timezone?: string;
     }>(cacheKey);
     if (cached) {
@@ -54,7 +70,7 @@ export function AuditLogClient() {
       setUserActivity(cached.user_activity ?? []);
       if (cached.business_timezone) setTimezoneLabel(cached.business_timezone);
       setLoading(false);
-    } else {
+    } else if (latestRowsLenRef.current === 0) {
       setLoading(true);
     }
 
@@ -64,7 +80,7 @@ export function AuditLogClient() {
         rows?: AuditEventRow[];
         total_count?: number;
         business_timezone?: string;
-        user_activity?: typeof userActivity;
+        user_activity?: AuditUserActivityRow[];
         error?: string;
       };
       if (!res.ok) throw new Error(json.error || "Failed to load audit log");
@@ -86,8 +102,30 @@ export function AuditLogClient() {
   }, [page, action, recordType, actorEmail, dateFrom, dateTo]);
 
   useEffect(() => {
+    if (!initialData) return;
+    writeFastCache("admin:audit:page=1&pageSize=30", {
+      rows: initialData.rows ?? [],
+      total_count: initialData.total_count ?? 0,
+      user_activity: initialData.user_activity ?? [],
+      business_timezone: initialData.business_timezone,
+    });
+  }, [initialData]);
+
+  useEffect(() => {
+    if (
+      skipInitialRef.current &&
+      page === 1 &&
+      !action &&
+      !recordType &&
+      !actorEmail &&
+      !dateFrom &&
+      !dateTo
+    ) {
+      skipInitialRef.current = false;
+      return;
+    }
     void loadAudit();
-  }, [loadAudit]);
+  }, [loadAudit, page, action, recordType, actorEmail, dateFrom, dateTo]);
 
   const exportCsv = async () => {
     setExporting(true);
@@ -240,7 +278,7 @@ export function AuditLogClient() {
 
       {error ? <ErrorBanner message={error} onRetry={loadAudit} /> : null}
 
-      {loading ? (
+      {loading && rows.length === 0 ? (
         <AdminTableSkeleton />
       ) : rows.length === 0 ? (
         <EmptyState title="No Matching Audit Events" description="Adjust filters to see events." />

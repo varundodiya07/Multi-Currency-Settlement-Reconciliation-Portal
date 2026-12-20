@@ -5,6 +5,7 @@ import { assertMainAdminOrSensitiveApproval, requireAdmin } from "@/lib/server/a
 import { getAppSettings, queryCurrencies, writeSystemAudit } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { execServiceQuery, queryWithActor } from "@/lib/server/local-pg";
+import { fetchAdminSettingsData } from "@/lib/server/portal-loaders";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
 import { createSupabaseAdminClient, createSupabaseServerClient } from "@/lib/server/supabase";
 
@@ -43,11 +44,7 @@ const UpdateSettingsSchema = z.object({
 export async function GET() {
   try {
     const actor = await requireAdmin();
-    const [settings, currencies] = await Promise.all([
-      getAppSettings(actor),
-      queryCurrencies(actor),
-    ]);
-    return jsonNoStore({ settings, currencies });
+    return jsonNoStore(await fetchAdminSettingsData(actor));
   } catch (err) {
     return handleApiError(err);
   }

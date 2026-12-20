@@ -37,7 +37,7 @@ function SkeletonTableRows({ rows = 6 }: { rows?: number }) {
 
 export function DashboardSkeleton() {
   return (
-    <div className="space-y-6" role="status" aria-busy="true" aria-label="Loading dashboard">
+    <div className="space-y-6 skeleton-deferred" role="status" aria-busy="true" aria-label="Loading dashboard">
       <SkeletonHeader />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
@@ -70,7 +70,7 @@ export function DashboardSkeleton() {
 
 export function BankSkeleton() {
   return (
-    <div className="space-y-5" role="status" aria-busy="true" aria-label="Loading bank workspace">
+    <div className="space-y-5 skeleton-deferred" role="status" aria-busy="true" aria-label="Loading bank workspace">
       <SkeletonHeader />
       <div className="flex flex-wrap gap-2">
         {Array.from({ length: 4 }).map((_, i) => (
@@ -102,7 +102,7 @@ export function BankSkeleton() {
 
 export function DataEntrySkeleton() {
   return (
-    <div className="space-y-6" role="status" aria-busy="true" aria-label="Loading data entry">
+    <div className="space-y-6 skeleton-deferred" role="status" aria-busy="true" aria-label="Loading data entry">
       <SkeletonHeader />
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
         <div className="rounded-xl border border-slate-200/80 bg-white/80 p-5 space-y-4 xl:col-span-8">
@@ -138,7 +138,7 @@ export function DataEntrySkeleton() {
 
 export function ProfitSkeleton() {
   return (
-    <div className="space-y-6" role="status" aria-busy="true" aria-label="Loading profit analytics">
+    <div className="space-y-6 skeleton-deferred" role="status" aria-busy="true" aria-label="Loading profit analytics">
       <SkeletonHeader />
       <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200/80 bg-white/80 p-4 sm:grid-cols-5">
         {Array.from({ length: 5 }).map((_, i) => (
@@ -157,7 +157,7 @@ export function ProfitSkeleton() {
 
 export function ChargebackSkeleton() {
   return (
-    <div className="space-y-6" role="status" aria-busy="true" aria-label="Loading chargebacks">
+    <div className="space-y-6 skeleton-deferred" role="status" aria-busy="true" aria-label="Loading chargebacks">
       <SkeletonHeader />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {Array.from({ length: 3 }).map((_, i) => (
@@ -174,7 +174,7 @@ export function ChargebackSkeleton() {
 
 export function AdminTableSkeleton() {
   return (
-    <div className="space-y-6" role="status" aria-busy="true" aria-label="Loading workspace">
+    <div className="space-y-6 skeleton-deferred" role="status" aria-busy="true" aria-label="Loading workspace">
       <SkeletonHeader />
       <div className="rounded-xl border border-slate-200/80 bg-white/80 p-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="skeleton-block h-11 rounded-xl" />

@@ -5,6 +5,7 @@ import { requireAdmin } from "@/lib/server/auth";
 import { getAppSettings } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { queryWithActor } from "@/lib/server/local-pg";
+import { fetchAuditTrailData } from "@/lib/server/portal-loaders";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
 import { createSupabaseServerClient } from "@/lib/server/supabase";
 
@@ -37,6 +38,20 @@ export async function GET(req: NextRequest) {
       ? 5000
       : Math.min(100, Math.max(10, Number(searchParams.get("pageSize") || "50")));
 
+    if (!exportMode) {
+      return jsonNoStore(
+        await fetchAuditTrailData(actor, {
+          action,
+          recordType,
+          actorEmail,
+          dateFrom,
+          dateTo,
+          page,
+          pageSize,
+        })
+      );
+    }
+
     const settings = await getAppSettings(actor);
     const tz = settings?.business_timezone || DEFAULT_TIMEZONE;
 
@@ -52,7 +67,6 @@ export async function GET(req: NextRequest) {
       new_value: unknown;
       created_at: string;
     }> = [];
-    let totalCount = 0;
 
     if (isLocalDevDbMode()) {
       const clauses: string[] = [];
@@ -78,35 +92,26 @@ export async function GET(req: NextRequest) {
         clauses.push(`(created_at AT TIME ZONE $${vals.length - 1})::date <= $${vals.length}::date`);
       }
       const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-      const offset = exportMode ? 0 : (page - 1) * pageSize;
-
-      const countRes = await queryWithActor<{ count: string }>(
-        { pgRole: "authenticated", userId: actor.id, email: actor.email },
-        `SELECT COUNT(*)::text AS count FROM public.audit_events ${where}`,
-        vals
-      );
 
       const rowsRes = await queryWithActor<(typeof rows)[number]>(
         { pgRole: "authenticated", userId: actor.id, email: actor.email },
         `SELECT id, actor_id, actor_email, actor_role, action, record_type, record_id, old_value, new_value, created_at
          FROM public.audit_events ${where}
          ORDER BY created_at DESC
-         LIMIT $${vals.length + 1} OFFSET $${vals.length + 2}`,
-        [...vals, pageSize, offset]
+         LIMIT $${vals.length + 1} OFFSET 0`,
+        [...vals, pageSize]
       );
 
       rows = rowsRes.rows;
-      totalCount = Number(countRes.rows[0]?.count ?? "0");
     } else {
       const supabase = await createSupabaseServerClient();
       let query = supabase
         .from("audit_events")
         .select(
-          "id, actor_id, actor_email, actor_role, action, record_type, record_id, old_value, new_value, created_at",
-          { count: "exact" }
+          "id, actor_id, actor_email, actor_role, action, record_type, record_id, old_value, new_value, created_at"
         )
         .order("created_at", { ascending: false })
-        .range(exportMode ? 0 : (page - 1) * pageSize, exportMode ? pageSize - 1 : page * pageSize - 1);
+        .range(0, pageSize - 1);
 
       if (action) query = query.ilike("action", `%${action}%`);
       if (recordType) query = query.eq("record_type", recordType);
@@ -120,11 +125,10 @@ export async function GET(req: NextRequest) {
         query = query.lte("created_at", endIso);
       }
 
-      const { data, count, error } = await query;
+      const { data, error } = await query;
       if (error) throw new Error(error.message);
 
       rows = (data ?? []) as typeof rows;
-      totalCount = count ?? 0;
     }
 
     if (exportMode) {
@@ -154,49 +158,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    let userActivity: Array<{
-      actor_email: string;
-      actor_role: string;
-      total_actions: number;
-      login_count: number;
-      last_active_at: string;
-    }> = [];
-
-    if (isLocalDevDbMode()) {
-      const actRes = await queryWithActor<{
-        actor_email: string;
-        actor_role: string;
-        total_actions: string;
-        login_count: string;
-        last_active_at: string;
-      }>(
-        { pgRole: "authenticated", userId: actor.id, email: actor.email },
-        `SELECT actor_email, MAX(actor_role) AS actor_role,
-                COUNT(*)::text AS total_actions,
-                COUNT(*) FILTER (WHERE action LIKE 'auth.%login%')::text AS login_count,
-                MAX(created_at)::text AS last_active_at
-         FROM public.audit_events
-         GROUP BY actor_email
-         ORDER BY MAX(created_at) DESC
-         LIMIT 20`
-      );
-      userActivity = actRes.rows.map((u) => ({
-        actor_email: u.actor_email,
-        actor_role: u.actor_role,
-        total_actions: Number(u.total_actions),
-        login_count: Number(u.login_count),
-        last_active_at: u.last_active_at,
-      }));
-    }
-
-    return jsonNoStore({
-      rows,
-      total_count: totalCount,
-      page,
-      page_size: pageSize,
-      business_timezone: tz,
-      user_activity: userActivity,
-    });
+    return jsonNoStore({ error: "Invalid audit request" }, 400);
   } catch (err) {
     return handleApiError(err);
   }

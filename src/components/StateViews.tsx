@@ -6,7 +6,7 @@ import { AlertTriangle, RefreshCw, Inbox } from "lucide-react";
 export function LoadingPanel({ label = "Loading ledger data..." }: { label?: string }) {
   return (
     <div
-      className="rounded-2xl border border-white/80 bg-white/75 p-5 shadow-sm backdrop-blur-xl dark:border-white/15 dark:bg-black/80"
+      className="skeleton-deferred rounded-2xl border border-white/80 bg-white/75 p-5 shadow-sm backdrop-blur-xl dark:border-white/15 dark:bg-black/80"
       role="status"
       aria-live="polite"
       aria-label={label}
