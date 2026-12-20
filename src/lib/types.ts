@@ -1,7 +1,7 @@
-import type { AccountTier, UserPermissions } from "./domain/permissions";
+import type { AccountTier, PortalPanelId, UserPermissions } from "./domain/permissions";
 
 export type UserRole = "admin" | "staff";
-export type { AccountTier, UserPermissions };
+export type { AccountTier, PortalPanelId, UserPermissions };
 
 export interface SessionUser {
   id: string;
@@ -13,6 +13,7 @@ export interface SessionUser {
   isSuperAdmin?: boolean;
   accountTier?: AccountTier;
   permissions?: UserPermissions;
+  allowedPanels?: PortalPanelId[];
   staffCode?: string | null;
 }
 
@@ -30,12 +31,19 @@ export interface AccountView {
   id: string;
   name: string;
   account_type: "bank" | "wallet";
+  account_holder_name?: string;
+  bank_name?: string;
+  ifsc_code?: string;
+  account_category?: "current" | "savings" | "corporate" | "escrow" | "crypto_wallet" | "other";
   account_identifier: string;
   masked_identifier: string;
   currency_code: string;
   opening_balance?: string | null;
   live_balance: string;
   low_balance_threshold: string;
+  daily_limit?: string;
+  daily_limit_date?: string | null;
+  daily_used_today?: string;
   is_active: boolean;
   is_low_balance: boolean;
   archived_at?: string | null;

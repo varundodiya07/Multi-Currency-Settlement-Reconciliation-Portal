@@ -1,11 +1,12 @@
 import { NextRequest } from "next/server";
-import { requireAdmin } from "@/lib/server/auth";
+import { enforcePanelAccess, requireAdmin } from "@/lib/server/auth";
 import { callRpc } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 
 export async function GET(req: NextRequest) {
   try {
     const actor = await requireAdmin();
+    enforcePanelAccess(actor, "dashboard");
     const { searchParams } = new URL(req.url);
     const entityId = searchParams.get("entityId")?.trim();
     const dateFrom = searchParams.get("dateFrom")?.trim() || null;

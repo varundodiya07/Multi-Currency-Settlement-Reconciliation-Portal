@@ -3,19 +3,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Ban,
   Check,
   CheckCircle2,
   Copy,
+  Edit3,
   Eye,
   FileUp,
   Paperclip,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
   Sparkles,
   Trash2,
-  Ban,
+  Users,
   Wand2,
   X,
 } from "lucide-react";
@@ -123,6 +126,21 @@ type LedgerRow = StaffTransactionRow | AdminTransactionRow;
 
 export function DataEntryClient({ role }: { role: UserRole }) {
   const isAdmin = role === "admin";
+
+  const [entryWorkspace, setEntryWorkspace] = useState<"entry" | "commissions">("entry");
+  const [commissionRoleTab, setCommissionRoleTab] = useState<"merchant" | "trader">("merchant");
+  const [commModalOpen, setCommModalOpen] = useState(false);
+  const [editingCommEntity, setEditingCommEntity] = useState<EntityAdmin | null>(null);
+  const [commName, setCommName] = useState("");
+  const [commRole, setCommRole] = useState<"merchant" | "trader">("merchant");
+  const [commCurrency, setCommCurrency] = useState("INR");
+  const [commPct, setCommPct] = useState("3.00");
+  const [commFlat, setCommFlat] = useState("0");
+  const [commReserve, setCommReserve] = useState("0");
+  const [commActive, setCommActive] = useState(true);
+  const [commNotes, setCommNotes] = useState("");
+  const [commSaving, setCommSaving] = useState(false);
+  const [commError, setCommError] = useState<string | null>(null);
 
   const [boot, setBoot] = useState<BootstrapPayload | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -457,6 +475,41 @@ export function DataEntryClient({ role }: { role: UserRole }) {
     [boot?.entities, currencyCode]
   );
 
+  const selectedBank = useMemo(
+    () => compatBanks.find((b) => b.id === accountId) ?? null,
+    [compatBanks, accountId]
+  );
+
+  const recentEntityPairs = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Array<{
+      merchantId: string;
+      traderId: string;
+      merchantName: string;
+      traderName: string;
+    }> = [];
+    for (const r of rows) {
+      if (r.currency_code !== currencyCode) continue;
+      if (
+        !compatMerchants.some((m) => m.id === r.merchant_id) ||
+        !compatTraders.some((t) => t.id === r.trader_id)
+      ) {
+        continue;
+      }
+      const key = `${r.merchant_id}:${r.trader_id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        merchantId: r.merchant_id,
+        traderId: r.trader_id,
+        merchantName: r.merchant_name,
+        traderName: r.trader_name,
+      });
+      if (out.length >= 4) break;
+    }
+    return out;
+  }, [rows, currencyCode, compatMerchants, compatTraders]);
+
   // Filter & retain sticky bank only while compatible
   useEffect(() => {
     if (!boot) return;
@@ -648,6 +701,65 @@ export function DataEntryClient({ role }: { role: UserRole }) {
     useFxOverride,
     fxOverrideRate,
   ]);
+
+  const openCommModal = (ent?: EntityAdmin, rolePreset?: "merchant" | "trader") => {
+    if (ent) {
+      setEditingCommEntity(ent);
+      setCommName(ent.name);
+      setCommRole(ent.role);
+      setCommCurrency(ent.currency_code);
+      setCommPct(ent.commission_pct);
+      setCommFlat(ent.flat_fee);
+      setCommReserve(ent.rolling_reserve_pct);
+      setCommActive(ent.is_active);
+      setCommNotes(ent.notes ?? "");
+    } else {
+      setEditingCommEntity(null);
+      setCommName("");
+      setCommRole(rolePreset ?? commissionRoleTab);
+      setCommCurrency(currencyCode || "INR");
+      setCommPct((rolePreset ?? commissionRoleTab) === "trader" ? "1.00" : "3.00");
+      setCommFlat("0");
+      setCommReserve("0");
+      setCommActive(true);
+      setCommNotes("");
+    }
+    setCommError(null);
+    setCommModalOpen(true);
+  };
+
+  const saveCommissionEntity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCommSaving(true);
+    setCommError(null);
+    try {
+      const url = editingCommEntity
+        ? `/api/bank/entities/${encodeURIComponent(editingCommEntity.id)}`
+        : "/api/bank/entities";
+      const res = await adminFetch(url, {
+        method: editingCommEntity ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: commName,
+          role: commRole,
+          currencyCode: commCurrency,
+          commissionPct: commPct,
+          flatFee: commFlat,
+          rollingReservePct: commReserve,
+          isActive: commActive,
+          notes: commNotes,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error || "Failed to save commission rate");
+      setCommModalOpen(false);
+      await loadBootstrap();
+    } catch (err) {
+      setCommError(err instanceof Error ? err.message : "Failed to save commission rate");
+    } finally {
+      setCommSaving(false);
+    }
+  };
 
   const copyUtr = async (utrVal: string) => {
     try {
@@ -1002,18 +1114,185 @@ export function DataEntryClient({ role }: { role: UserRole }) {
             Data Entry &amp; Transaction Ledger
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setReconcileError(null);
-            setReconcileOpen(true);
-          }}
-          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white shadow-xs hover:bg-slate-800"
-        >
-          <Wand2 className="h-4 w-4 text-teal-300" />
-          Auto-Reconcile Statement
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin ? (
+            <div
+              role="tablist"
+              aria-label="Data Entry Workspace Mode"
+              className="inline-flex rounded-xl border border-slate-200 bg-slate-100/80 p-1 gap-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={entryWorkspace === "entry"}
+                onClick={() => setEntryWorkspace("entry")}
+                className={`min-h-[38px] rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+                  entryWorkspace === "entry"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Data Entry &amp; Ledger
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={entryWorkspace === "commissions"}
+                onClick={() => setEntryWorkspace("commissions")}
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+                  entryWorkspace === "commissions"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Users className="h-3.5 w-3.5 text-teal-700" />
+                Commission
+              </button>
+            </div>
+          ) : null}
+          {entryWorkspace === "entry" ? (
+            <button
+              type="button"
+              onClick={() => {
+                setReconcileError(null);
+                setReconcileOpen(true);
+              }}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white shadow-xs hover:bg-slate-800"
+            >
+              <Wand2 className="h-4 w-4 text-teal-300" />
+              Auto-Reconcile Statement
+            </button>
+          ) : null}
+        </div>
       </div>
+
+      {isAdmin && entryWorkspace === "commissions" ? (
+        <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Commission Schedules (Merchant &amp; Trader)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Manage default fee schedules for each currency directly inside Data Entry. Two separate tabs isolate Merchant vs Trader commissions cleanly.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openCommModal(undefined, commissionRoleTab)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-teal-600 px-4 text-xs font-semibold text-white hover:bg-teal-700"
+            >
+              <Plus className="h-4 w-4" />
+              {commissionRoleTab === "merchant" ? "Add Merchant Commission" : "Add Trader Commission"}
+            </button>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Data Entry Commission Tabs"
+            className="inline-flex rounded-xl border border-slate-200 bg-slate-100/80 p-1 gap-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={commissionRoleTab === "merchant"}
+              onClick={() => setCommissionRoleTab("merchant")}
+              className={`min-h-[38px] rounded-lg px-4 text-xs font-semibold transition-colors ${
+                commissionRoleTab === "merchant"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Merchant Commission (
+              {(boot.entities as EntityAdmin[]).filter((e) => e.role === "merchant").length}
+              )
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={commissionRoleTab === "trader"}
+              onClick={() => setCommissionRoleTab("trader")}
+              className={`min-h-[38px] rounded-lg px-4 text-xs font-semibold transition-colors ${
+                commissionRoleTab === "trader"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Trader / Commission (
+              {(boot.entities as EntityAdmin[]).filter((e) => e.role === "trader").length}
+              )
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+            {(boot.entities as EntityAdmin[])
+              .filter((e) => e.role === commissionRoleTab)
+              .map((ent) => (
+                <div
+                  key={ent.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-slate-900">{ent.name}</p>
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <span className="rounded bg-teal-50 px-2 py-0.5 text-[10px] font-bold text-teal-800">
+                          {ent.currency_code}
+                        </span>
+                        <StatusBadge value={ent.is_active ? "active" : "inactive"} />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs tabular-nums">
+                    <div>
+                      <p className="text-[10px] text-slate-500 uppercase">Rate %</p>
+                      <p className="font-bold text-slate-900">{ent.commission_pct}%</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-slate-500 uppercase">Flat Fee</p>
+                      <p className="font-bold text-slate-900">
+                        {ent.flat_fee} {ent.currency_code}
+                      </p>
+                    </div>
+                    {ent.role === "merchant" ? (
+                      <div className="col-span-2 border-t border-slate-100 pt-1.5 flex items-center justify-between text-[11px]">
+                        <span className="text-slate-500">Rolling Reserve:</span>
+                        <strong className="text-slate-800">{ent.rolling_reserve_pct}%</strong>
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => openCommModal(ent)}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      Edit Rate
+                    </button>
+                    {ent.is_active ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrencyCode(ent.currency_code);
+                          if (ent.role === "merchant") setMerchantId(ent.id);
+                          else setTraderId(ent.id);
+                          setEntryWorkspace("entry");
+                        }}
+                        className="inline-flex min-h-[34px] items-center rounded-lg bg-teal-600 px-3 text-xs font-semibold text-white hover:bg-teal-700"
+                      >
+                        Use in Quick Entry
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+          </div>
+        </section>
+      ) : null}
+
+      {entryWorkspace === "entry" ? (
+        <>
 
       {anomalies.length > 0 ? (
         <section className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs space-y-1.5">
@@ -1189,6 +1468,62 @@ export function DataEntryClient({ role }: { role: UserRole }) {
             <div className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-950">
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
               Today&apos;s exact FX rate for {currencyCode} ({currentBusinessDate}) is missing. Falling back to {fxState.source_date} rate ({formatFxRate(fxState.rate_to_usdt)}). Records will be flagged until today&apos;s rate is added.
+            </div>
+          ) : null}
+
+          {selectedBank ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-slate-700">Active Bank:</span>
+                <span className="font-bold text-slate-900">
+                  {selectedBank.bank_name || selectedBank.name}
+                </span>
+                <span className="rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold text-teal-800">
+                  {selectedBank.currency_code}
+                </span>
+                {selectedBank.ifsc_code ? (
+                  <span className="font-mono text-[11px] text-slate-500">
+                    IFSC: {selectedBank.ifsc_code}
+                  </span>
+                ) : null}
+              </div>
+              <div className="tabular-nums text-[11px] font-semibold text-slate-700">
+                Balance: {formatMoney(selectedBank.live_balance, currencyScale, selectedBank.currency_code)}
+                {Number(selectedBank.daily_limit ?? "0") > 0
+                  ? ` · Daily Used: ${formatMoney(
+                      selectedBank.daily_used_today ?? "0",
+                      currencyScale,
+                      selectedBank.currency_code
+                    )} / ${formatMoney(
+                      selectedBank.daily_limit ?? "0",
+                      currencyScale,
+                      selectedBank.currency_code
+                    )}`
+                  : " · Daily Limit: Unlimited"}
+              </div>
+            </div>
+          ) : null}
+
+          {recentEntityPairs.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-500">Quick Pairs:</span>
+              {recentEntityPairs.map((p) => (
+                <button
+                  key={`${p.merchantId}:${p.traderId}`}
+                  type="button"
+                  onClick={() => {
+                    setMerchantId(p.merchantId);
+                    setTraderId(p.traderId);
+                  }}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    merchantId === p.merchantId && traderId === p.traderId
+                      ? "border-teal-500 bg-teal-50 text-teal-900 font-semibold"
+                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  {p.merchantName} &harr; {p.traderName}
+                </button>
+              ))}
             </div>
           ) : null}
 
@@ -2242,6 +2577,135 @@ export function DataEntryClient({ role }: { role: UserRole }) {
           </>
         )}
       </section>
+      </>
+      ) : null}
+
+      {/* Admin Quick Commission Add/Edit Modal inside Data Entry */}
+      {isAdmin && commModalOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h2 className="text-base font-bold text-slate-900">
+                {editingCommEntity
+                  ? `Edit ${commRole === "merchant" ? "Merchant" : "Trader"} Commission`
+                  : `Add ${commRole === "merchant" ? "Merchant" : "Trader"} Commission`}
+              </h2>
+              <button type="button" onClick={() => setCommModalOpen(false)} aria-label="Close commission modal">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {commError ? (
+              <div className="mt-3 rounded-lg bg-rose-50 p-2.5 text-xs text-rose-800">{commError}</div>
+            ) : null}
+            <form onSubmit={saveCommissionEntity} className="mt-4 space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Entity Name</label>
+                <input
+                  type="text"
+                  required
+                  value={commName}
+                  onChange={(e) => setCommName(e.target.value)}
+                  className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm"
+                />
+              </div>
+              {!editingCommEntity ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Role</label>
+                    <select
+                      value={commRole}
+                      onChange={(e) => setCommRole(e.target.value as "merchant" | "trader")}
+                      className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm"
+                    >
+                      <option value="merchant">Merchant</option>
+                      <option value="trader">Trader / PSP</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Currency</label>
+                    <select
+                      value={commCurrency}
+                      onChange={(e) => setCommCurrency(e.target.value)}
+                      className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm"
+                    >
+                      {boot.currencies.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.code}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ) : null}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Commission %</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={commPct}
+                    onChange={(e) => setCommPct(e.target.value)}
+                    className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Flat Fee ({commCurrency})
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={commFlat}
+                    onChange={(e) => setCommFlat(e.target.value)}
+                    className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm tabular-nums"
+                  />
+                </div>
+              </div>
+              {commRole === "merchant" ? (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Rolling Reserve % (Indicative)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={commReserve}
+                    onChange={(e) => setCommReserve(e.target.value)}
+                    className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm tabular-nums"
+                  />
+                </div>
+              ) : null}
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={commActive}
+                  onChange={(e) => setCommActive(e.target.checked)}
+                />
+                Active
+              </label>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCommModalOpen(false)}
+                  className="min-h-[40px] rounded-xl border border-slate-300 px-4 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={commSaving}
+                  className="min-h-[40px] rounded-xl bg-teal-600 px-5 text-xs font-semibold text-white"
+                >
+                  {commSaving ? "Saving..." : "Save Commission"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
 
       {/* Void Modal (Admin) */}
       {voidTarget ? (

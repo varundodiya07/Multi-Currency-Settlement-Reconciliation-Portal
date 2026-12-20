@@ -1,9 +1,12 @@
 import crypto from "node:crypto";
 import type { AccountTier, SessionUser, UserPermissions } from "@/lib/types";
 import {
+  DEFAULT_TIER_PANELS,
   formatTierLabel,
+  normalizeAllowedPanels,
   normalizePermissions,
   resolveAccountTier,
+  type PortalPanelId,
 } from "@/lib/domain/permissions";
 import { decryptSensitiveValue, encryptSensitiveValue } from "./crypto";
 import { writeSystemAudit } from "./db";
@@ -21,6 +24,7 @@ export interface InvitationPrefillData {
   birthDate: string;
   assignedRole: AccountTier;
   assignedRoleLabel: string;
+  assignedPanels?: PortalPanelId[];
 }
 
 export interface UserSummaryRef {
@@ -64,6 +68,7 @@ export async function createInvitationRecord(params: {
   email: string;
   assignedTier: AccountTier;
   assignedPermissions: UserPermissions;
+  assignedPanels?: PortalPanelId[];
   prefillData: InvitationPrefillData;
   expiryHours: number;
   createdBy: string;
@@ -76,21 +81,26 @@ export async function createInvitationRecord(params: {
   const expiresAt = new Date(Date.now() + safeHours * 3600 * 1000).toISOString();
   const id = crypto.randomUUID();
   const emailLower = params.email.trim().toLowerCase();
+  const normalizedPanels =
+    params.assignedPanels && params.assignedPanels.length > 0
+      ? params.assignedPanels
+      : [...DEFAULT_TIER_PANELS[params.assignedTier]];
 
   if (isLocalDevDbMode()) {
     await execServiceQuery(
       `INSERT INTO public.user_invitations (
-         id, user_id, email, assigned_role, assigned_permissions, prefill_data,
+         id, user_id, email, assigned_role, assigned_permissions, assigned_panels, prefill_data,
          token_hash, token_encrypted, status, expiry_hours, expires_at,
          created_by, regenerated_from_id, resent_count, last_sent_at
        )
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, 'pending', $9, $10::timestamptz, $11, $12, 0, now())`,
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8, $9, 'pending', $10, $11::timestamptz, $12, $13, 0, now())`,
       [
         id,
         params.userId,
         emailLower,
         params.assignedTier,
         JSON.stringify(params.assignedPermissions),
+        JSON.stringify(normalizedPanels),
         JSON.stringify(params.prefillData),
         tokenHash,
         tokenEncrypted,
@@ -110,6 +120,7 @@ export async function createInvitationRecord(params: {
     email: emailLower,
     assigned_role: params.assignedTier,
     assigned_permissions: params.assignedPermissions,
+    assigned_panels: normalizedPanels,
     prefill_data: params.prefillData,
     token_hash: tokenHash,
     token_encrypted: tokenEncrypted,
@@ -131,6 +142,7 @@ type JoinedInviteLookupRow = {
   email: string;
   assigned_role: AccountTier;
   assigned_permissions: Record<string, unknown> | null;
+  assigned_panels: unknown;
   prefill_data: Record<string, unknown> | null;
   status: string;
   expires_at: string;
@@ -147,6 +159,7 @@ type JoinedInviteLookupRow = {
   profile_is_active: boolean;
   profile_role: "admin" | "staff";
   profile_account_tier: string | null;
+  profile_allowed_panels: unknown;
   creator_name: string | null;
   creator_staff_code: string | null;
   creator_role: string | null;
@@ -165,6 +178,7 @@ export async function lookupInvitationByToken(
       assignedRole: AccountTier;
       assignedRoleLabel: string;
       assignedPermissions: UserPermissions;
+      assignedPanels: PortalPanelId[];
       expiresAt: string;
       prefill: InvitationPrefillData;
       invitedBy: {
@@ -196,7 +210,7 @@ export async function lookupInvitationByToken(
 
   if (isLocalDevDbMode()) {
     const res = await execServiceQuery<JoinedInviteLookupRow>(
-      `SELECT ui.id, ui.user_id, ui.email, ui.assigned_role, ui.assigned_permissions,
+      `SELECT ui.id, ui.user_id, ui.email, ui.assigned_role, ui.assigned_permissions, ui.assigned_panels,
               ui.prefill_data, ui.status, ui.expires_at::text AS expires_at, ui.expiry_hours,
               ui.created_by, ui.activated_at::text AS activated_at, ui.revoked_at::text AS revoked_at,
               p.full_name AS profile_full_name, p.staff_code AS profile_staff_code,
@@ -204,6 +218,7 @@ export async function lookupInvitationByToken(
               p.phone_number AS profile_phone_number, p.address AS profile_address,
               p.birth_date::text AS profile_birth_date, p.is_active AS profile_is_active,
               p.role AS profile_role, p.account_tier AS profile_account_tier,
+              p.allowed_panels AS profile_allowed_panels,
               cr.full_name AS creator_name, cr.staff_code AS creator_staff_code,
               cr.role AS creator_role, cr.account_tier AS creator_tier
        FROM public.user_invitations ui
@@ -219,7 +234,7 @@ export async function lookupInvitationByToken(
     const { data: inv } = await admin
       .from("user_invitations")
       .select(
-        "id, user_id, email, assigned_role, assigned_permissions, prefill_data, status, expires_at, expiry_hours, created_by, activated_at, revoked_at"
+        "id, user_id, email, assigned_role, assigned_permissions, assigned_panels, prefill_data, status, expires_at, expiry_hours, created_by, activated_at, revoked_at"
       )
       .eq("token_hash", tokenHash)
       .single();
@@ -229,7 +244,7 @@ export async function lookupInvitationByToken(
         admin
           .from("profiles")
           .select(
-            "full_name, staff_code, personal_email, phone_number, address, birth_date, is_active, role, account_tier"
+            "full_name, staff_code, personal_email, phone_number, address, birth_date, is_active, role, account_tier, allowed_panels"
           )
           .eq("id", inv.user_id)
           .single(),
@@ -248,6 +263,7 @@ export async function lookupInvitationByToken(
           email: String(inv.email),
           assigned_role: inv.assigned_role as AccountTier,
           assigned_permissions: (inv.assigned_permissions as Record<string, unknown>) ?? null,
+          assigned_panels: (inv as { assigned_panels?: unknown }).assigned_panels ?? null,
           prefill_data: (inv.prefill_data as Record<string, unknown>) ?? null,
           status: String(inv.status),
           expires_at: String(inv.expires_at),
@@ -264,6 +280,7 @@ export async function lookupInvitationByToken(
           profile_is_active: Boolean(prof.is_active),
           profile_role: prof.role as "admin" | "staff",
           profile_account_tier: prof.account_tier ? String(prof.account_tier) : null,
+          profile_allowed_panels: (prof as { allowed_panels?: unknown }).allowed_panels ?? null,
           creator_name: creatorRes.data?.full_name ? String(creatorRes.data.full_name) : null,
           creator_staff_code: creatorRes.data?.staff_code ? String(creatorRes.data.staff_code) : null,
           creator_role: creatorRes.data?.role ? String(creatorRes.data.role) : null,
@@ -349,6 +366,10 @@ export async function lookupInvitationByToken(
   });
   const roleLabel = formatTierLabel(tier, false);
   const pf = row.prefill_data ?? {};
+  const assignedPanels = normalizeAllowedPanels(
+    tier,
+    row.assigned_panels ?? row.profile_allowed_panels ?? pf.assignedPanels
+  );
 
   const prefill: InvitationPrefillData = {
     email: row.email,
@@ -360,6 +381,7 @@ export async function lookupInvitationByToken(
     birthDate: String(pf.birthDate ?? row.profile_birth_date ?? ""),
     assignedRole: tier,
     assignedRoleLabel: roleLabel,
+    assignedPanels,
   };
 
   return {
@@ -370,6 +392,7 @@ export async function lookupInvitationByToken(
     assignedRole: tier,
     assignedRoleLabel: roleLabel,
     assignedPermissions: normalizePermissions(tier, row.assigned_permissions),
+    assignedPanels,
     expiresAt: row.expires_at,
     prefill,
     invitedBy: row.creator_name
@@ -560,6 +583,7 @@ export async function regenerateInvitationForUser(params: {
     role: "admin" | "staff";
     account_tier: string | null;
     permissions: Record<string, unknown> | null;
+    allowed_panels: unknown;
     is_active: boolean;
     is_main_admin: boolean;
   };
@@ -571,7 +595,7 @@ export async function regenerateInvitationForUser(params: {
       execServiceQuery<TargetRow>(
         `SELECT id, email, COALESCE(personal_email, '') AS personal_email, full_name, staff_code,
                 phone_number, address, birth_date::text AS birth_date, role, account_tier, permissions,
-                is_active, COALESCE(is_main_admin, false) AS is_main_admin
+                allowed_panels, is_active, COALESCE(is_main_admin, false) AS is_main_admin
          FROM public.profiles WHERE id = $1 LIMIT 1`,
         [params.userId]
       ),
@@ -588,7 +612,7 @@ export async function regenerateInvitationForUser(params: {
       admin
         .from("profiles")
         .select(
-          "id, email, personal_email, full_name, staff_code, phone_number, address, birth_date, role, account_tier, permissions, is_active, is_main_admin"
+          "id, email, personal_email, full_name, staff_code, phone_number, address, birth_date, role, account_tier, permissions, allowed_panels, is_active, is_main_admin"
         )
         .eq("id", params.userId)
         .single(),
@@ -637,11 +661,15 @@ export async function regenerateInvitationForUser(params: {
   });
 
   const perms = normalizePermissions(tier, target.permissions);
+  const panels = target.is_main_admin
+    ? [...DEFAULT_TIER_PANELS.super_admin]
+    : normalizeAllowedPanels(tier, target.allowed_panels);
   const created = await createInvitationRecord({
     userId: target.id,
     email: target.email,
     assignedTier: tier,
     assignedPermissions: perms,
+    assignedPanels: panels,
     prefillData: {
       email: target.email,
       personalEmail: target.personal_email || "",
@@ -652,6 +680,7 @@ export async function regenerateInvitationForUser(params: {
       birthDate: target.birth_date || "",
       assignedRole: tier,
       assignedRoleLabel: formatTierLabel(tier, target.is_main_admin),
+      assignedPanels: panels,
     },
     expiryHours: params.expiryHours ?? 48,
     createdBy: params.actor.id,
@@ -689,6 +718,7 @@ export async function getUserDetailsAndHierarchy(params: {
     role: "admin" | "staff";
     account_tier: string | null;
     permissions: Record<string, unknown> | null;
+    allowed_panels?: unknown;
     is_active: boolean;
     is_main_admin: boolean;
     staff_code: string | null;
@@ -748,7 +778,7 @@ export async function getUserDetailsAndHierarchy(params: {
     const [pRes, iRes, sRes, aRes] = await Promise.all([
       execServiceQuery<FullProfileRow>(
         `SELECT id, email, COALESCE(personal_email, '') AS personal_email, full_name, role,
-                account_tier, permissions, is_active, COALESCE(is_main_admin, false) AS is_main_admin,
+                account_tier, permissions, allowed_panels, is_active, COALESCE(is_main_admin, false) AS is_main_admin,
                 staff_code, phone_number, address, govt_id_masked, birth_date::text AS birth_date,
                 invited_by, created_by, last_modified_by, disabled_at, created_at, activated_at, updated_at
          FROM public.profiles`
@@ -840,7 +870,7 @@ export async function getUserDetailsAndHierarchy(params: {
       admin
         .from("profiles")
         .select(
-          "id, email, personal_email, full_name, role, account_tier, permissions, is_active, is_main_admin, staff_code, phone_number, address, govt_id_masked, birth_date, invited_by, created_by, last_modified_by, disabled_at, created_at, activated_at, updated_at"
+          "id, email, personal_email, full_name, role, account_tier, permissions, allowed_panels, is_active, is_main_admin, staff_code, phone_number, address, govt_id_masked, birth_date, invited_by, created_by, last_modified_by, disabled_at, created_at, activated_at, updated_at"
         ),
       admin
         .from("user_invitations")
@@ -987,6 +1017,9 @@ export async function getUserDetailsAndHierarchy(params: {
       account_tier: targetTier,
       account_tier_label: formatTierLabel(targetTier, Boolean(target.is_main_admin)),
       permissions: normalizePermissions(targetTier, target.permissions),
+      allowed_panels: target.is_main_admin
+        ? [...DEFAULT_TIER_PANELS.super_admin]
+        : normalizeAllowedPanels(targetTier, target.allowed_panels),
     },
     createdBy,
     lastModifiedBy,

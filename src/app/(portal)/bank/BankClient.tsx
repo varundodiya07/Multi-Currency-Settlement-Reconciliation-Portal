@@ -118,6 +118,16 @@ interface AdminLedgerRow {
   created_at: string;
 }
 
+interface DailyLimitHistoryRow {
+  id: string;
+  account_id: string;
+  limit_date: string;
+  previous_limit: string;
+  new_limit: string;
+  reason: string;
+  created_at: string;
+}
+
 interface BankOverviewPayload {
   role: UserRole;
   business_today: string;
@@ -128,11 +138,25 @@ interface BankOverviewPayload {
   transfers?: TransferRow[];
   dailyFxRevisions?: FxRevisionRow[];
   reconciliation?: ReconcileRow[];
+  accountLimitHistory?: DailyLimitHistoryRow[];
 }
+
+const ACCOUNT_CATEGORY_LABELS: Record<
+  "current" | "savings" | "corporate" | "escrow" | "crypto_wallet" | "other",
+  string
+> = {
+  current: "Current Account",
+  savings: "Savings Account",
+  corporate: "Corporate / Settlement",
+  escrow: "Escrow Account",
+  crypto_wallet: "Crypto Wallet",
+  other: "Other",
+};
 
 export function BankClient({ role }: { role: UserRole }) {
   const isAdmin = role === "admin";
   const [subTab, setSubTab] = useState<"accounts" | "transfers" | "entities" | "fx">("accounts");
+  const [commissionTab, setCommissionTab] = useState<"merchant" | "trader">("merchant");
   const [data, setData] = useState<BankOverviewPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -145,16 +169,30 @@ export function BankClient({ role }: { role: UserRole }) {
   // Account Form Modal
   const [accModalOpen, setAccModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<AccountView | null>(null);
-  const [accName, setAccName] = useState("");
+  const [accHolderName, setAccHolderName] = useState("");
+  const [accBankName, setAccBankName] = useState("");
+  const [accIfsc, setAccIfsc] = useState("");
+  const [accCategory, setAccCategory] = useState<
+    "current" | "savings" | "corporate" | "escrow" | "crypto_wallet" | "other"
+  >("current");
+  const [accDailyLimit, setAccDailyLimit] = useState("0");
   const [accType, setAccType] = useState<"bank" | "wallet">("bank");
   const [accIdent, setAccIdent] = useState("");
   const [accCurrency, setAccCurrency] = useState("INR");
-  const [accOpening, setAccOpening] = useState("0");
-  const [accThreshold, setAccThreshold] = useState("0");
   const [accActive, setAccActive] = useState(true);
   const [accNotes, setAccNotes] = useState("");
   const [accSaving, setAccSaving] = useState(false);
   const [accError, setAccError] = useState<string | null>(null);
+
+  // Day-by-Day Account Daily Limit Modal
+  const [limitModalAcc, setLimitModalAcc] = useState<AccountView | null>(null);
+  const [limitDateInput, setLimitDateInput] = useState("");
+  const [limitAmountInput, setLimitAmountInput] = useState("0");
+  const [limitReasonInput, setLimitReasonInput] = useState("");
+  const [limitHistoryRows, setLimitHistoryRows] = useState<DailyLimitHistoryRow[]>([]);
+  const [limitLoadingHistory, setLimitLoadingHistory] = useState(false);
+  const [limitSaving, setLimitSaving] = useState(false);
+  const [limitError, setLimitError] = useState<string | null>(null);
 
   // Transfer Form
   const [fromAccId, setFromAccId] = useState("");
@@ -384,22 +422,26 @@ export function BankClient({ role }: { role: UserRole }) {
   const openAccountModal = (acc?: AccountView) => {
     if (acc) {
       setEditingAccount(acc);
-      setAccName(acc.name);
+      setAccHolderName(acc.account_holder_name ?? "");
+      setAccBankName(acc.bank_name || acc.name);
+      setAccIfsc(acc.ifsc_code ?? "");
+      setAccCategory(acc.account_category ?? (acc.account_type === "wallet" ? "crypto_wallet" : "current"));
+      setAccDailyLimit(acc.daily_limit ?? "0");
       setAccType(acc.account_type);
       setAccIdent(isAdmin ? acc.account_identifier ?? "" : "");
       setAccCurrency(acc.currency_code);
-      setAccOpening(acc.opening_balance ?? "0");
-      setAccThreshold(acc.low_balance_threshold);
       setAccActive(acc.is_active);
       setAccNotes(acc.notes ?? "");
     } else {
       setEditingAccount(null);
-      setAccName("");
+      setAccHolderName("");
+      setAccBankName("");
+      setAccIfsc("");
+      setAccCategory("current");
+      setAccDailyLimit("0");
       setAccType("bank");
       setAccIdent("");
       setAccCurrency(data?.currencies[0]?.code ?? "INR");
-      setAccOpening("0");
-      setAccThreshold("0");
       setAccActive(true);
       setAccNotes("");
     }
@@ -407,11 +449,68 @@ export function BankClient({ role }: { role: UserRole }) {
     setAccModalOpen(true);
   };
 
+  const openDailyLimitModal = async (acc: AccountView) => {
+    setLimitModalAcc(acc);
+    setLimitDateInput(data?.business_today || "");
+    setLimitAmountInput(acc.daily_limit ?? "0");
+    setLimitReasonInput("");
+    setLimitError(null);
+    setLimitLoadingHistory(true);
+    try {
+      const res = await fetch(`/api/bank/accounts/${encodeURIComponent(acc.id)}/daily-limit`, {
+        cache: "no-store",
+      });
+      const json = (await res.json()) as { history?: DailyLimitHistoryRow[] };
+      setLimitHistoryRows(json.history ?? []);
+    } catch {
+      setLimitHistoryRows(
+        (data?.accountLimitHistory ?? []).filter((h) => h.account_id === acc.id)
+      );
+    } finally {
+      setLimitLoadingHistory(false);
+    }
+  };
+
+  const saveDailyLimit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!limitModalAcc) return;
+    setLimitSaving(true);
+    setLimitError(null);
+    try {
+      const res = await adminFetch(
+        `/api/bank/accounts/${encodeURIComponent(limitModalAcc.id)}/daily-limit`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            dailyLimit: limitAmountInput.trim() || "0",
+            limitDate: limitDateInput,
+            reason: limitReasonInput.trim(),
+          }),
+        }
+      );
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error || "Failed to update daily limit");
+      setLifecycleMsg(
+        `Daily account limit updated for ${limitModalAcc.bank_name || limitModalAcc.name} on ${limitDateInput}.`
+      );
+      setLimitModalAcc(null);
+      await loadOverview();
+    } catch (err) {
+      setLimitError(err instanceof Error ? err.message : "Failed to update daily limit");
+    } finally {
+      setLimitSaving(false);
+    }
+  };
+
   const saveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setAccSaving(true);
     setAccError(null);
     try {
+      const holder = accHolderName.trim();
+      const bank = accBankName.trim();
+      const displayName = bank || holder;
       const url = editingAccount
         ? `/api/bank/accounts/${editingAccount.id}`
         : "/api/bank/accounts";
@@ -422,19 +521,29 @@ export function BankClient({ role }: { role: UserRole }) {
         body: JSON.stringify(
           editingAccount
             ? {
-                name: accName,
+                name: displayName,
+                accountHolderName: holder,
+                bankName: bank || displayName,
+                ifscCode: accIfsc.trim().toUpperCase(),
+                accountCategory: accCategory,
+                dailyLimit: accDailyLimit.trim() || "0",
                 accountIdentifier: accIdent,
-                lowBalanceThreshold: accThreshold,
+                lowBalanceThreshold: editingAccount.low_balance_threshold || "0",
                 isActive: accActive,
                 notes: accNotes,
               }
             : {
-                name: accName,
+                name: displayName,
+                accountHolderName: holder,
+                bankName: bank || displayName,
+                ifscCode: accIfsc.trim().toUpperCase(),
+                accountCategory: accCategory,
                 accountType: accType,
                 accountIdentifier: accIdent,
                 currencyCode: accCurrency,
-                openingBalance: accOpening,
-                lowBalanceThreshold: accThreshold,
+                openingBalance: "0",
+                lowBalanceThreshold: "0",
+                dailyLimit: accDailyLimit.trim() || "0",
                 isActive: accActive,
                 notes: accNotes,
               }
@@ -488,7 +597,7 @@ export function BankClient({ role }: { role: UserRole }) {
     }
   };
 
-  const openEntityModal = (ent?: EntityAdmin) => {
+  const openEntityModal = (ent?: EntityAdmin, defaultRole?: "merchant" | "trader") => {
     if (ent) {
       setEditingEntity(ent);
       setEntName(ent.name);
@@ -502,9 +611,9 @@ export function BankClient({ role }: { role: UserRole }) {
     } else {
       setEditingEntity(null);
       setEntName("");
-      setEntRole("merchant");
+      setEntRole(defaultRole ?? "merchant");
       setEntCurrency("INR");
-      setEntPct("3.00");
+      setEntPct(defaultRole === "trader" ? "1.00" : "3.00");
       setEntFlat("0");
       setEntReserve("0");
       setEntActive(true);
@@ -1192,10 +1301,26 @@ export function BankClient({ role }: { role: UserRole }) {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-slate-900">{acc.name}</p>
-                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-slate-500">
+                        <p className="truncate text-sm font-bold text-slate-900">
+                          {acc.bank_name || acc.name}
+                        </p>
+                        {acc.account_holder_name ? (
+                          <p className="text-xs font-medium text-slate-700 truncate">
+                            Holder: {acc.account_holder_name}
+                          </p>
+                        ) : null}
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-xs text-slate-500">
                           <span className="break-all" data-testid={`account-ident-${acc.name}`}>
                             {displayIdent} · {acc.account_type.toUpperCase()}
+                          </span>
+                          {acc.ifsc_code ? (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                              IFSC: {acc.ifsc_code}
+                            </span>
+                          ) : null}
+                          <span className="rounded bg-teal-50 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-teal-800">
+                            {ACCOUNT_CATEGORY_LABELS[acc.account_category ?? "current"] ??
+                              acc.account_category}
                           </span>
                           {isAdmin && maskSensitive ? (
                             <button
@@ -1226,7 +1351,41 @@ export function BankClient({ role }: { role: UserRole }) {
                       </div>
                     </div>
 
-                    <div className="mt-3 border-t border-slate-100 pt-3 flex items-end justify-between">
+                    {Number(acc.daily_limit ?? "0") > 0 ? (
+                      (() => {
+                        const limitNum = Number(acc.daily_limit);
+                        const usedNum = Number(acc.daily_used_today ?? "0");
+                        const pct = limitNum > 0 ? Math.min(100, Math.round((usedNum / limitNum) * 100)) : 0;
+                        return (
+                          <div className="mt-2.5 rounded-lg bg-slate-50 px-2.5 py-2 border border-slate-100">
+                            <div className="flex items-center justify-between text-[11px] tabular-nums">
+                              <span className="font-semibold text-slate-700">
+                                Daily Limit (
+                                {String(acc.daily_limit_date || data.business_today).slice(0, 10)})
+                              </span>
+                              <span className="font-semibold text-slate-900">
+                                {formatMoney(acc.daily_used_today ?? "0", scale, acc.currency_code)} /{" "}
+                                {formatMoney(acc.daily_limit ?? "0", scale, acc.currency_code)}
+                              </span>
+                            </div>
+                            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                              <div
+                                className={`h-full rounded-full ${
+                                  pct >= 100
+                                    ? "bg-rose-600"
+                                    : pct >= 80
+                                    ? "bg-amber-500"
+                                    : "bg-teal-600"
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })()
+                    ) : null}
+
+                    <div className="mt-3 border-t border-slate-100 pt-3 flex items-end justify-between gap-2">
                       <div>
                         <p className="text-[11px] font-medium text-slate-500">Live Balance</p>
                         <p
@@ -1238,8 +1397,12 @@ export function BankClient({ role }: { role: UserRole }) {
                         </p>
                       </div>
                       <div className="text-right text-[11px] text-slate-500 tabular-nums space-y-1">
-                        <p>Alert &le; {formatMoney(acc.low_balance_threshold, scale)}</p>
-                        <div className="flex items-center justify-end gap-2">
+                        <p>
+                          {Number(acc.daily_limit ?? "0") > 0
+                            ? `Cap: ${formatMoney(acc.daily_limit ?? "0", scale, acc.currency_code)}`
+                            : "Daily Limit: Unlimited"}
+                        </p>
+                        <div className="flex flex-wrap items-center justify-end gap-2">
                           {acc.is_active ? (
                             <Link
                               href={`/data-entry?currency=${encodeURIComponent(acc.currency_code)}&accountId=${encodeURIComponent(acc.id)}`}
@@ -1251,6 +1414,13 @@ export function BankClient({ role }: { role: UserRole }) {
                           ) : null}
                           {isAdmin ? (
                             <>
+                              <button
+                                type="button"
+                                onClick={() => void openDailyLimitModal(acc)}
+                                className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline"
+                              >
+                                Daily Limit
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => openAccountModal(acc)}
@@ -1809,13 +1979,18 @@ export function BankClient({ role }: { role: UserRole }) {
         </section>
       ) : null}
 
-      {/* SUBTAB 3: ENTITIES, RATE MASTER & KYC (Admin) */}
+      {/* SUBTAB 3: ENTITIES, COMMISSIONS (MERCHANT & TRADER) & KYC (Admin) */}
       {subTab === "entities" && isAdmin ? (
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-slate-900">
-              Merchants &amp; Traders Rate Master + KYC ({(data.entities ?? []).filter((e) => showArchivedEntities || !e.archived_at).length})
-            </h2>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Commission Master &amp; KYC Governance
+              </h2>
+              <p className="text-xs text-slate-500">
+                Switch between Merchant Commissions and Trader / PSP Commissions. Historical fee snapshots on past transactions stay immutable.
+              </p>
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               <label className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 cursor-pointer">
                 <input
@@ -1827,17 +2002,56 @@ export function BankClient({ role }: { role: UserRole }) {
               </label>
               <button
                 type="button"
-                onClick={() => openEntityModal()}
+                onClick={() => openEntityModal(undefined, commissionTab)}
                 className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-teal-600 px-4 text-xs font-semibold text-white hover:bg-teal-700"
               >
                 <Plus className="h-4 w-4" />
-                Add Merchant / Trader
+                {commissionTab === "merchant" ? "Add Merchant" : "Add Trader / PSP"}
               </button>
             </div>
           </div>
 
+          {/* 2 Explicit Commission Tabs: Merchant vs Trader / Commission */}
+          <div
+            role="tablist"
+            aria-label="Commission Role Tabs"
+            className="inline-flex rounded-xl border border-slate-200 bg-slate-100/80 p-1 gap-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={commissionTab === "merchant"}
+              onClick={() => setCommissionTab("merchant")}
+              className={`min-h-[38px] rounded-lg px-4 text-xs font-semibold transition-colors ${
+                commissionTab === "merchant"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Merchant Commission (
+              {(data.entities ?? []).filter((e) => e.role === "merchant" && (showArchivedEntities || !e.archived_at)).length}
+              )
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={commissionTab === "trader"}
+              onClick={() => setCommissionTab("trader")}
+              className={`min-h-[38px] rounded-lg px-4 text-xs font-semibold transition-colors ${
+                commissionTab === "trader"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Trader / Commission (
+              {(data.entities ?? []).filter((e) => e.role === "trader" && (showArchivedEntities || !e.archived_at)).length}
+              )
+            </button>
+          </div>
+
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {(data.entities ?? [])
+              .filter((ent) => ent.role === commissionTab)
               .filter((ent) => showArchivedEntities || !ent.archived_at)
               .map((ent) => (
               <div
@@ -2248,12 +2462,12 @@ export function BankClient({ role }: { role: UserRole }) {
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <h2 className="text-base font-bold text-slate-900">
                 {editingAccount ? "Edit Bank / Wallet" : "Add Bank / Wallet"}
               </h2>
-              <button type="button" onClick={() => setAccModalOpen(false)}>
+              <button type="button" onClick={() => setAccModalOpen(false)} aria-label="Close modal">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -2261,23 +2475,126 @@ export function BankClient({ role }: { role: UserRole }) {
               <div className="mt-3 rounded-lg bg-rose-50 p-2.5 text-xs text-rose-800">{accError}</div>
             ) : null}
             <form onSubmit={saveAccount} className="mt-4 space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Account Name</label>
-                <input
-                  type="text"
-                  required
-                  value={accName}
-                  onChange={(e) => setAccName(e.target.value)}
-                  className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm"
-                />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Account Holder Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={accHolderName}
+                    onChange={(e) => setAccHolderName(e.target.value)}
+                    placeholder="Legal holder / beneficiary name"
+                    className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Bank Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={accBankName}
+                    onChange={(e) => setAccBankName(e.target.value)}
+                    placeholder="e.g. HDFC Bank / TRC20 Custody"
+                    className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm"
+                  />
+                </div>
               </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Account Number / IBAN / Wallet Address{" "}
+                    {editingAccount ? "(Optional)" : ""}
+                  </label>
+                  <input
+                    type="text"
+                    required={!editingAccount}
+                    value={accIdent}
+                    placeholder={
+                      editingAccount
+                        ? `Current: ${editingAccount.masked_identifier}`
+                        : "Account number, IBAN, or wallet address"
+                    }
+                    onChange={(e) => setAccIdent(e.target.value)}
+                    className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    IFSC Code
+                  </label>
+                  <input
+                    type="text"
+                    value={accIfsc}
+                    onChange={(e) => setAccIfsc(e.target.value.toUpperCase())}
+                    placeholder="e.g. HDFC0001234 (optional for crypto)"
+                    className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm font-mono uppercase"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Account Category
+                  </label>
+                  <select
+                    value={accCategory}
+                    onChange={(e) =>
+                      setAccCategory(
+                        e.target.value as
+                          | "current"
+                          | "savings"
+                          | "corporate"
+                          | "escrow"
+                          | "crypto_wallet"
+                          | "other"
+                      )
+                    }
+                    className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm"
+                  >
+                    <option value="current">Current Account</option>
+                    <option value="savings">Savings Account</option>
+                    <option value="corporate">Corporate / Settlement Account</option>
+                    <option value="escrow">Escrow Account</option>
+                    <option value="crypto_wallet">Crypto Wallet</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Daily Account Limit (Day-by-Day · 0 = Unlimited)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={accDailyLimit}
+                    onChange={(e) => setAccDailyLimit(e.target.value)}
+                    placeholder="0"
+                    className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm tabular-nums"
+                  />
+                </div>
+              </div>
+
               {!editingAccount ? (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700">Type</label>
+                    <label className="block text-xs font-semibold text-slate-700">Account Type</label>
                     <select
                       value={accType}
-                      onChange={(e) => setAccType(e.target.value as "bank" | "wallet")}
+                      onChange={(e) => {
+                        const val = e.target.value as "bank" | "wallet";
+                        setAccType(val);
+                        if (val === "wallet" && accCategory === "current") {
+                          setAccCategory("crypto_wallet");
+                        } else if (val === "bank" && accCategory === "crypto_wallet") {
+                          setAccCategory("current");
+                        }
+                      }}
                       className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm"
                     >
                       <option value="bank">Bank Account</option>
@@ -2300,47 +2617,7 @@ export function BankClient({ role }: { role: UserRole }) {
                   </div>
                 </div>
               ) : null}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">
-                  Account / IBAN / Wallet Address {editingAccount ? "(Optional — leave blank to keep existing)" : ""}
-                </label>
-                <input
-                  type="text"
-                  required={!editingAccount}
-                  value={accIdent}
-                  placeholder={editingAccount ? `Current: ${editingAccount.masked_identifier}` : "IN99HDFC0001928374 or TRC20 address"}
-                  onChange={(e) => setAccIdent(e.target.value)}
-                  className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm font-mono"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                {!editingAccount ? (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">Opening Balance</label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      required
-                      value={accOpening}
-                      onChange={(e) => setAccOpening(e.target.value)}
-                      className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm tabular-nums"
-                    />
-                  </div>
-                ) : null}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Low-Balance Alert Limit
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    required
-                    value={accThreshold}
-                    onChange={(e) => setAccThreshold(e.target.value)}
-                    className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm tabular-nums"
-                  />
-                </div>
-              </div>
+
               <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
                 <input
                   type="checkbox"
@@ -2355,7 +2632,7 @@ export function BankClient({ role }: { role: UserRole }) {
                   rows={2}
                   value={accNotes}
                   onChange={(e) => setAccNotes(e.target.value)}
-                  placeholder="Optional bank branch / wallet custody notes"
+                  placeholder="Optional branch / custody / operational notes"
                   className="mt-1 w-full rounded-xl border border-slate-300 p-2.5 text-xs"
                 />
               </div>
@@ -2376,6 +2653,127 @@ export function BankClient({ role }: { role: UserRole }) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Day-by-Day Account Daily Limit Modal */}
+      {limitModalAcc ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Day-by-Day Account Limit
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {limitModalAcc.bank_name || limitModalAcc.name} · {limitModalAcc.currency_code}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLimitModalAcc(null)}
+                aria-label="Close daily limit modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {limitError ? (
+              <div className="rounded-lg bg-rose-50 p-2.5 text-xs text-rose-800">{limitError}</div>
+            ) : null}
+            <form onSubmit={saveDailyLimit} className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Effective Business Date
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={limitDateInput}
+                    onChange={(e) => setLimitDateInput(e.target.value)}
+                    className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Daily Limit ({limitModalAcc.currency_code}, 0 = Unlimited)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={limitAmountInput}
+                    onChange={(e) => setLimitAmountInput(e.target.value)}
+                    className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm tabular-nums"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Adjustment Note / Reason
+                </label>
+                <input
+                  type="text"
+                  value={limitReasonInput}
+                  onChange={(e) => setLimitReasonInput(e.target.value)}
+                  placeholder="e.g. Increased daily cap for weekend settlement volume"
+                  className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-xs"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLimitModalAcc(null)}
+                  className="min-h-[40px] rounded-xl border border-slate-300 px-4 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={limitSaving}
+                  className="min-h-[40px] rounded-xl bg-teal-600 px-5 text-xs font-semibold text-white"
+                >
+                  {limitSaving ? "Updating..." : "Save Daily Limit"}
+                </button>
+              </div>
+            </form>
+
+            <div className="border-t border-slate-200 pt-3">
+              <h3 className="text-xs font-bold text-slate-800">
+                Daily Limit Revision History
+              </h3>
+              {limitLoadingHistory ? (
+                <p className="mt-2 text-xs text-slate-500">Loading history...</p>
+              ) : limitHistoryRows.length === 0 ? (
+                <p className="mt-2 text-xs text-slate-500">
+                  No day-by-day limit adjustments logged yet.
+                </p>
+              ) : (
+                <div className="mt-2 max-h-48 overflow-y-auto space-y-1.5">
+                  {limitHistoryRows.map((h) => (
+                    <div
+                      key={h.id}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between font-semibold tabular-nums text-slate-900">
+                        <span>{h.limit_date}</span>
+                        <span>
+                          {h.previous_limit} &rarr; {h.new_limit} {limitModalAcc.currency_code}
+                        </span>
+                      </div>
+                      {h.reason ? (
+                        <p className="mt-0.5 text-[11px] text-slate-600">{h.reason}</p>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       ) : null}

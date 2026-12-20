@@ -214,6 +214,56 @@ export function PersonalTwoFactorCard({ compact = false }: PersonalTwoFactorCard
         </div>
       ) : null}
 
+      {/* Auth Selection Base Selector (User & Admin Self-Service) */}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <button
+          type="button"
+          disabled={busy || loading}
+          onClick={() => {
+            if (totpEnabled) {
+              setDisablePrompt("disable");
+              setDisablePassword("");
+              setDisableMfaCode("");
+              setError(null);
+            }
+          }}
+          className={`flex items-center justify-between rounded-xl border px-3 py-2.5 text-left transition-colors ${
+            !totpEnabled && !totpEnforced
+              ? "border-teal-500 bg-teal-50/70 text-slate-900"
+              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          <div>
+            <p className="font-bold">Email &amp; Password Only</p>
+            <p className="text-[10px] text-slate-500">Single-step login without OTP</p>
+          </div>
+          <span className="text-[10px] font-bold uppercase text-teal-700">
+            {!totpEnabled && !totpEnforced ? "Active" : totpEnabled ? "Switch Off" : "Optional"}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={busy || loading || totpEnabled}
+          onClick={() => {
+            if (!totpEnabled && !setupSecret) void beginSetup();
+          }}
+          className={`flex items-center justify-between rounded-xl border px-3 py-2.5 text-left transition-colors ${
+            totpEnabled || totpEnforced
+              ? "border-teal-500 bg-teal-50/70 text-slate-900"
+              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          <div>
+            <p className="font-bold">Google Authenticator (2FA)</p>
+            <p className="text-[10px] text-slate-500">Time-based 6-digit app code</p>
+          </div>
+          <span className="text-[10px] font-bold uppercase text-teal-700">
+            {totpEnabled ? "Active" : totpEnforced ? "Required" : "Enable"}
+          </span>
+        </button>
+      </div>
+
       {!totpEnabled && !setupSecret ? (
         <div className="flex flex-wrap gap-2">
           <button

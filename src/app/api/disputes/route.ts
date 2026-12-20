@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { normalizeUtr } from "@/lib/domain/utr";
-import { requireAuthenticatedUser } from "@/lib/server/auth";
+import { requirePanelUser } from "@/lib/server/auth";
 import { callRpc, queryCurrencies } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { execServiceQuery } from "@/lib/server/local-pg";
@@ -21,7 +21,7 @@ const CreateDisputeSchema = z.object({
 
 export async function GET(req: NextRequest) {
   try {
-    const actor = await requireAuthenticatedUser();
+    const actor = await requirePanelUser("chargeback");
     const { searchParams } = new URL(req.url);
     const searchCleared = searchParams.get("searchCleared")?.trim();
 
@@ -120,7 +120,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await requireAuthenticatedUser();
+    const actor = await requirePanelUser("chargeback");
     const body = CreateDisputeSchema.parse(await req.json());
 
     const dispute = await callRpc<Record<string, unknown>>(

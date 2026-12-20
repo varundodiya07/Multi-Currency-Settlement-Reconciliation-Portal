@@ -2,7 +2,10 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { maskIdNumber } from "@/lib/domain/utr";
 import {
+  DEFAULT_TIER_PANELS,
+  evaluatePanelAssignment,
   evaluateRoleAssignment,
+  normalizeAllowedPanels,
   normalizePermissions,
   resolveAccountTier,
 } from "@/lib/domain/permissions";
@@ -38,6 +41,8 @@ const UpdateStaffSchema = z.object({
       can_log_chargebacks: z.boolean().optional(),
     })
     .optional(),
+  allowedPanels: z.array(z.enum(["dashboard", "bank", "data_entry", "profit", "chargeback"])).optional(),
+  requireTwoFactor: z.boolean().optional(),
   isActive: z.boolean().optional(),
   fullName: z.string().trim().min(2).max(120).optional(),
   newEmail: z.string().trim().email("Enter a valid new email address").optional(),
@@ -122,6 +127,7 @@ export async function PATCH(
       role: "admin" | "staff";
       account_tier: string | null;
       permissions: Record<string, unknown> | null;
+      allowed_panels: unknown;
       is_active: boolean;
       is_main_admin: boolean;
       staff_code: string | null;
@@ -135,7 +141,7 @@ export async function PATCH(
     if (isLocalDevDbMode()) {
       const prevRes = await execServiceQuery<PrevProfileRow>(
         `SELECT id, email, COALESCE(personal_email, '') AS personal_email, full_name, role,
-                account_tier, permissions, is_active,
+                account_tier, permissions, allowed_panels, is_active,
                 COALESCE(is_main_admin, false) AS is_main_admin,
                 staff_code, phone_number, address, govt_id_masked, birth_date::text AS birth_date
          FROM public.profiles WHERE id = $1 LIMIT 1`,
@@ -147,7 +153,7 @@ export async function PATCH(
       const { data, error } = await admin
         .from("profiles")
         .select(
-          "id, email, personal_email, full_name, role, account_tier, permissions, is_active, is_main_admin, staff_code, phone_number, address, govt_id_masked, birth_date"
+          "id, email, personal_email, full_name, role, account_tier, permissions, allowed_panels, is_active, is_main_admin, staff_code, phone_number, address, govt_id_masked, birth_date"
         )
         .eq("id", id)
         .single();
@@ -294,6 +300,31 @@ export async function PATCH(
       : roleChangeRequested
       ? evalRole.resolvedPermissions
       : normalizePermissions(prevTier, prev.permissions);
+
+    const requestedPanelsForEval =
+      body.allowedPanels !== undefined
+        ? body.allowedPanels
+        : roleChangeRequested
+        ? nextTier === "staff"
+          ? normalizeAllowedPanels("staff", prev.allowed_panels)
+          : DEFAULT_TIER_PANELS[nextTier]
+        : prev.allowed_panels;
+
+    let nextAllowedPanels = prev.is_main_admin
+      ? [...DEFAULT_TIER_PANELS.super_admin]
+      : normalizeAllowedPanels(nextTier, prev.allowed_panels);
+
+    if (!prev.is_main_admin && (body.allowedPanels !== undefined || roleChangeRequested)) {
+      const panelEval = evaluatePanelAssignment(
+        actor,
+        nextTier,
+        body.allowedPanels !== undefined ? body.allowedPanels : requestedPanelsForEval
+      );
+      if (!panelEval.allowed) {
+        return jsonNoStore({ error: panelEval.reason }, 403);
+      }
+      nextAllowedPanels = panelEval.panels;
+    }
     const nextActive = body.isActive ?? prev.is_active;
     const nextName = body.fullName ?? prev.full_name;
     const nextStaffCode = body.staffCode !== undefined ? body.staffCode : prev.staff_code;
@@ -334,16 +365,17 @@ export async function PATCH(
         await execServiceQuery(
           `UPDATE public.profiles
            SET email = $1, personal_email = $2, role = $3, account_tier = $4, permissions = $5::jsonb,
-               is_active = $6, full_name = $7, disabled_at = $8,
-               staff_code = $9, phone_number = $10, address = $11, birth_date = $12::date,
-               govt_id_masked = $13, govt_id_encrypted = $14, last_modified_by = $15, updated_at = now()
-           WHERE id = $16`,
+               allowed_panels = $6::jsonb, is_active = $7, full_name = $8, disabled_at = $9,
+               staff_code = $10, phone_number = $11, address = $12, birth_date = $13::date,
+               govt_id_masked = $14, govt_id_encrypted = $15, last_modified_by = $16, updated_at = now()
+           WHERE id = $17`,
           [
             nextEmail,
             nextPersonalEmail,
             nextRole,
             nextTier,
             JSON.stringify(nextPermissions),
+            JSON.stringify(nextAllowedPanels),
             nextActive,
             nextName,
             disabledAt,
@@ -361,16 +393,17 @@ export async function PATCH(
         await execServiceQuery(
           `UPDATE public.profiles
            SET email = $1, personal_email = $2, role = $3, account_tier = $4, permissions = $5::jsonb,
-               is_active = $6, full_name = $7, disabled_at = $8,
-               staff_code = $9, phone_number = $10, address = $11, birth_date = $12::date,
-               last_modified_by = $13, updated_at = now()
-           WHERE id = $14`,
+               allowed_panels = $6::jsonb, is_active = $7, full_name = $8, disabled_at = $9,
+               staff_code = $10, phone_number = $11, address = $12, birth_date = $13::date,
+               last_modified_by = $14, updated_at = now()
+           WHERE id = $15`,
           [
             nextEmail,
             nextPersonalEmail,
             nextRole,
             nextTier,
             JSON.stringify(nextPermissions),
+            JSON.stringify(nextAllowedPanels),
             nextActive,
             nextName,
             disabledAt,
@@ -382,6 +415,25 @@ export async function PATCH(
             id,
           ]
         );
+      }
+
+      if (body.requireTwoFactor !== undefined) {
+        if (body.requireTwoFactor) {
+          await execServiceQuery(
+            `INSERT INTO public.user_security (user_id, totp_enforced, updated_at)
+             VALUES ($1, true, now())
+             ON CONFLICT (user_id) DO UPDATE SET totp_enforced = true, updated_at = now()`,
+            [id]
+          );
+        } else {
+          await execServiceQuery(
+            `INSERT INTO public.user_security (user_id, totp_enabled, totp_enforced, totp_secret_encrypted, backup_codes_hashes, updated_at)
+             VALUES ($1, false, false, NULL, '[]'::jsonb, now())
+             ON CONFLICT (user_id) DO UPDATE
+             SET totp_enabled = false, totp_enforced = false, totp_secret_encrypted = NULL, backup_codes_hashes = '[]'::jsonb, updated_at = now()`,
+            [id]
+          );
+        }
       }
     } else {
       const admin = createSupabaseAdminClient();
@@ -401,6 +453,7 @@ export async function PATCH(
           role: nextRole,
           account_tier: nextTier,
           permissions: nextPermissions,
+          allowed_panels: nextAllowedPanels,
           is_active: nextActive,
           full_name: nextName,
           disabled_at: disabledAt,
@@ -415,6 +468,25 @@ export async function PATCH(
         .eq("id", id);
       if (updErr) throw new Error(updErr.message);
 
+      if (body.requireTwoFactor !== undefined) {
+        if (body.requireTwoFactor) {
+          await admin.from("user_security").upsert({
+            user_id: id,
+            totp_enforced: true,
+            updated_at: new Date().toISOString(),
+          });
+        } else {
+          await admin.from("user_security").upsert({
+            user_id: id,
+            totp_enabled: false,
+            totp_enforced: false,
+            totp_secret_encrypted: null,
+            backup_codes_hashes: [],
+            updated_at: new Date().toISOString(),
+          });
+        }
+      }
+
       if (nextActive !== prev.is_active) {
         await admin.auth.admin.updateUserById(id, {
           ban_duration: nextActive ? "none" : "876600h",
@@ -422,7 +494,12 @@ export async function PATCH(
       }
     }
 
-    if (nextRole !== prev.role || nextTier !== prevTier || body.permissions !== undefined) {
+    if (
+      nextRole !== prev.role ||
+      nextTier !== prevTier ||
+      body.permissions !== undefined ||
+      body.allowedPanels !== undefined
+    ) {
       await writeSystemAudit(
         actor,
         "user.role_change",
@@ -433,10 +510,18 @@ export async function PATCH(
           role: nextRole,
           account_tier: nextTier,
           permissions: nextPermissions,
+          allowed_panels: nextAllowedPanels,
           email: prev.email,
           authorized_by_main_admin_totp: approvedByMainAdminTotp,
         }
       );
+    }
+    if (body.requireTwoFactor !== undefined) {
+      await writeSystemAudit(actor, "user.auth_mode_change", "profiles", id, null, {
+        email: nextEmail,
+        totp_enforced: body.requireTwoFactor,
+        authorized_by_main_admin_totp: approvedByMainAdminTotp,
+      });
     }
     if (nextActive !== prev.is_active) {
       await writeSystemAudit(
@@ -498,6 +583,13 @@ export async function PATCH(
         role: nextRole,
         account_tier: nextTier,
         permissions: nextPermissions,
+        allowed_panels: nextAllowedPanels,
+        ...(body.requireTwoFactor !== undefined
+          ? {
+              totp_enforced: body.requireTwoFactor,
+              ...(body.requireTwoFactor === false ? { totp_enabled: false } : {}),
+            }
+          : {}),
         is_active: nextActive,
         is_main_admin: prev.is_main_admin,
         staff_code: nextStaffCode,

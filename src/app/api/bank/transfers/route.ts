@@ -1,7 +1,11 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { DEFAULT_TIMEZONE, businessDateFromInput } from "@/lib/domain/time";
-import { assertMainAdminOrSensitiveApproval, requireAdmin } from "@/lib/server/auth";
+import {
+  assertMainAdminOrSensitiveApproval,
+  enforcePanelAccess,
+  requireAdmin,
+} from "@/lib/server/auth";
 import { callRpc, getAppSettings } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 
@@ -21,6 +25,7 @@ const TransferSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const actor = await requireAdmin();
+    enforcePanelAccess(actor, "bank");
     await assertMainAdminOrSensitiveApproval(actor, req.headers.get("x-main-admin-totp"));
     const body = TransferSchema.parse(await req.json());
     const settings = await getAppSettings(actor);

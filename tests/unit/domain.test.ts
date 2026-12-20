@@ -26,8 +26,12 @@ import { detectSuspiciousTransactions, matchBankStatementLines } from "@/lib/dom
 import { generateBackupCodes, generateTotpCode, generateTotpSecret, hashOtpValue, verifyTotpCode } from "@/lib/server/totp";
 import { classifyNotificationCategory } from "@/lib/server/notifications";
 import {
+  DEFAULT_TIER_PANELS,
   DEFAULT_TIER_PERMISSIONS,
+  evaluatePanelAssignment,
   evaluateRoleAssignment,
+  getDefaultLandingPath,
+  normalizeAllowedPanels,
   normalizePermissions,
   resolveAccountTier,
 } from "@/lib/domain/permissions";
@@ -430,5 +434,57 @@ describe("File Magic Bytes & WhatsApp Redaction", () => {
 
     // Staff cannot create any user role
     expect(evaluateRoleAssignment({ role: "staff" }, "staff").allowed).toBe(false);
+  });
+
+  it("enforces per-user panel access ceilings, canonical ordering, and default landing paths", () => {
+    expect(
+      normalizeAllowedPanels("staff", ["chargeback", "dashboard", "profit", "data_entry"])
+    ).toEqual(["data_entry", "chargeback"]);
+
+    const mainAdmin = {
+      role: "admin" as const,
+      isMainAdmin: true,
+      accountTier: "super_admin" as const,
+      allowedPanels: DEFAULT_TIER_PANELS.super_admin,
+    };
+    const staffOnlyEntry = evaluatePanelAssignment(mainAdmin, "staff", ["data_entry"]);
+    expect(staffOnlyEntry.allowed).toBe(true);
+    if (staffOnlyEntry.allowed) {
+      expect(staffOnlyEntry.panels).toEqual(["data_entry"]);
+    }
+
+    // Staff cannot ever receive Dashboard or Profit
+    expect(evaluatePanelAssignment(mainAdmin, "staff", ["dashboard", "data_entry"]).allowed).toBe(false);
+    expect(evaluatePanelAssignment(mainAdmin, "staff", ["profit", "bank"]).allowed).toBe(false);
+    // Reject empty panel selection
+    expect(evaluatePanelAssignment(mainAdmin, "staff", []).allowed).toBe(false);
+
+    // Sub-admin with restricted panels cannot grant panels it does not hold
+    const restrictedAdmin = {
+      role: "admin" as const,
+      isMainAdmin: false,
+      accountTier: "admin" as const,
+      allowedPanels: ["dashboard", "data_entry"] as Array<
+        "dashboard" | "bank" | "data_entry" | "profit" | "chargeback"
+      >,
+    };
+    expect(evaluatePanelAssignment(restrictedAdmin, "staff", ["bank"]).allowed).toBe(false);
+    expect(evaluatePanelAssignment(restrictedAdmin, "staff", ["data_entry"]).allowed).toBe(true);
+
+    // Default landing paths follow allowed panel order without hardcoded redirects
+    expect(
+      getDefaultLandingPath({
+        role: "admin",
+        isMainAdmin: false,
+        allowedPanels: ["profit", "bank"],
+      })
+    ).toBe("/bank");
+    expect(
+      getDefaultLandingPath({
+        role: "staff",
+        isMainAdmin: false,
+        allowedPanels: ["chargeback"],
+      })
+    ).toBe("/chargeback");
   });
 });

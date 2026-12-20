@@ -1,4 +1,96 @@
 export type AccountTier = "super_admin" | "admin" | "staff";
+export type PortalPanelId = "dashboard" | "bank" | "data_entry" | "profit" | "chargeback";
+
+export const PORTAL_PANEL_DEFINITIONS: Array<{
+  id: PortalPanelId;
+  label: string;
+  href: string;
+  description: string;
+  adminOnly?: boolean;
+}> = [
+  {
+    id: "dashboard",
+    label: "Dashboard",
+    href: "/dashboard",
+    description: "KPI overview, settlements, payouts & live alerts",
+    adminOnly: true,
+  },
+  {
+    id: "bank",
+    label: "Bank",
+    href: "/bank",
+    description: "Bank accounts, wallets, daily limits, transfers & FX",
+  },
+  {
+    id: "data_entry",
+    label: "Data Entry",
+    href: "/data-entry",
+    description: "New transactions, UTR lookup & ledger operations",
+  },
+  {
+    id: "profit",
+    label: "Profit",
+    href: "/profit",
+    description: "Margin analytics, commission profit & exports",
+    adminOnly: true,
+  },
+  {
+    id: "chargeback",
+    label: "Chargeback",
+    href: "/chargeback",
+    description: "Disputes, customer refunds & risk ratio",
+  },
+];
+
+export const DEFAULT_TIER_PANELS: Record<AccountTier, PortalPanelId[]> = {
+  super_admin: ["dashboard", "bank", "data_entry", "profit", "chargeback"],
+  admin: ["dashboard", "bank", "data_entry", "profit", "chargeback"],
+  staff: ["bank", "data_entry", "chargeback"],
+};
+
+export function normalizeAllowedPanels(
+  tier: AccountTier,
+  rawPanels?: unknown
+): PortalPanelId[] {
+  const validForTier = new Set<PortalPanelId>(DEFAULT_TIER_PANELS[tier]);
+  if (Array.isArray(rawPanels)) {
+    const filtered = rawPanels.filter(
+      (p): p is PortalPanelId =>
+        typeof p === "string" && validForTier.has(p as PortalPanelId)
+    );
+    const deduped = PORTAL_PANEL_DEFINITIONS.map((d) => d.id).filter((id) =>
+      filtered.includes(id)
+    );
+    return deduped;
+  }
+  return [...DEFAULT_TIER_PANELS[tier]];
+}
+
+export function getDefaultLandingPath(user: {
+  role: "admin" | "staff";
+  isMainAdmin?: boolean;
+  allowedPanels?: PortalPanelId[];
+}): string {
+  const tier: AccountTier = user.isMainAdmin
+    ? "super_admin"
+    : user.role === "admin"
+    ? "admin"
+    : "staff";
+  const panels =
+    user.allowedPanels && user.allowedPanels.length > 0
+      ? user.allowedPanels
+      : DEFAULT_TIER_PANELS[tier];
+  const preferred: PortalPanelId[] =
+    user.role === "admin"
+      ? ["dashboard", "data_entry", "bank", "profit", "chargeback"]
+      : ["data_entry", "bank", "chargeback"];
+  for (const pid of preferred) {
+    if (panels.includes(pid)) {
+      return PORTAL_PANEL_DEFINITIONS.find((d) => d.id === pid)?.href || "/data-entry";
+    }
+  }
+  return "/data-entry";
+}
 
 export interface UserPermissions {
   can_create_super_admin: boolean;
@@ -279,4 +371,74 @@ export function evaluateRoleAssignment(
     resolvedTier: targetTier,
     resolvedPermissions,
   };
+}
+
+export function evaluatePanelAssignment(
+  actor: {
+    role: "admin" | "staff";
+    isMainAdmin?: boolean;
+    accountTier?: AccountTier;
+    allowedPanels?: PortalPanelId[];
+  },
+  targetTier: AccountTier,
+  requestedPanels?: unknown
+): { allowed: true; panels: PortalPanelId[] } | { allowed: false; reason: string } {
+  const actorTier: AccountTier = actor.isMainAdmin
+    ? "super_admin"
+    : actor.accountTier ?? (actor.role === "admin" ? "admin" : "staff");
+
+  const actorPanels =
+    actor.isMainAdmin || actorTier === "super_admin"
+      ? [...DEFAULT_TIER_PANELS.super_admin]
+      : normalizeAllowedPanels(actorTier, actor.allowedPanels);
+
+  const validIds = new Set<string>(PORTAL_PANEL_DEFINITIONS.map((p) => p.id));
+  const tierMax = new Set<PortalPanelId>(DEFAULT_TIER_PANELS[targetTier]);
+
+  if (requestedPanels === undefined || requestedPanels === null) {
+    if (actor.isMainAdmin || actorTier === "super_admin") {
+      return { allowed: true, panels: [...DEFAULT_TIER_PANELS[targetTier]] };
+    }
+    const inherited = DEFAULT_TIER_PANELS[targetTier].filter((p) => actorPanels.includes(p));
+    const fallbackFirst: PortalPanelId = DEFAULT_TIER_PANELS[targetTier][0]!;
+    return {
+      allowed: true,
+      panels: inherited.length > 0 ? inherited : [fallbackFirst],
+    };
+  }
+
+  if (!Array.isArray(requestedPanels)) {
+    return { allowed: false, reason: "Invalid panel selection format." };
+  }
+
+  const picked = new Set<PortalPanelId>();
+  for (const raw of requestedPanels) {
+    const id = typeof raw === "string" ? raw.trim() : "";
+    if (!validIds.has(id)) continue;
+    const panelId = id as PortalPanelId;
+    if (!tierMax.has(panelId)) {
+      return {
+        allowed: false,
+        reason: `${formatTierLabel(targetTier, false)} accounts cannot be assigned the "${panelId}" panel.`,
+      };
+    }
+    if (!actor.isMainAdmin && actorTier !== "super_admin" && !actorPanels.includes(panelId)) {
+      return {
+        allowed: false,
+        reason: `You cannot grant access to "${panelId}" because your own account lacks access.`,
+      };
+    }
+    picked.add(panelId);
+  }
+
+  if (picked.size === 0) {
+    return {
+      allowed: false,
+      reason: "Select at least one accessible workspace panel for this user.",
+    };
+  }
+
+  // Canonical sidebar order without expanding back to full defaults
+  const ordered = PORTAL_PANEL_DEFINITIONS.map((p) => p.id).filter((id) => picked.has(id));
+  return { allowed: true, panels: ordered };
 }

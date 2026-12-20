@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextRequest } from "next/server";
 import { z } from "zod";
+import { getDefaultLandingPath } from "@/lib/domain/permissions";
 import {
   LOCAL_SESSION_COOKIE,
   createLocalSessionToken,
@@ -78,6 +79,7 @@ export async function GET(req: NextRequest) {
       birthDate: result.prefill.birthDate,
       assignedRole: result.assignedRole,
       assignedRoleLabel: result.assignedRoleLabel,
+      assignedPanels: result.assignedPanels,
       expiresAt: result.expiresAt,
       invitedBy: result.invitedBy,
     });
@@ -153,6 +155,7 @@ export async function POST(req: NextRequest) {
              phone_number = COALESCE(NULLIF($4, ''), phone_number),
              address = COALESCE(NULLIF($5, ''), address),
              birth_date = COALESCE($6::date, birth_date),
+             allowed_panels = $8::jsonb,
              activated_at = COALESCE(activated_at, now()),
              last_modified_by = $7,
              updated_at = now()
@@ -165,6 +168,7 @@ export async function POST(req: NextRequest) {
           body.address || "",
           birthDateVal,
           userId,
+          JSON.stringify(lookup.assignedPanels),
         ]
       );
 
@@ -199,7 +203,11 @@ export async function POST(req: NextRequest) {
         rememberMe: false,
       });
 
-      const redirectTo = profileRole === "admin" ? "/dashboard" : "/data-entry";
+      const redirectTo = getDefaultLandingPath({
+        role: profileRole,
+        isMainAdmin: false,
+        allowedPanels: lookup.assignedPanels,
+      });
       const response = jsonNoStore({
         user: {
           id: userId,
@@ -207,6 +215,7 @@ export async function POST(req: NextRequest) {
           fullName: body.fullName,
           role: profileRole,
           accountTier: lookup.assignedRole,
+          allowedPanels: lookup.assignedPanels,
           isActive: true,
           isMainAdmin: false,
           isSuperAdmin: lookup.assignedRole === "super_admin",
@@ -282,6 +291,7 @@ export async function POST(req: NextRequest) {
         ...(body.phoneNumber ? { phone_number: body.phoneNumber } : {}),
         ...(body.address ? { address: body.address } : {}),
         ...(birthDateVal ? { birth_date: birthDateVal } : {}),
+        allowed_panels: lookup.assignedPanels,
         activated_at: nowIso,
         last_modified_by: userId,
         updated_at: nowIso,
@@ -329,7 +339,11 @@ export async function POST(req: NextRequest) {
     }
 
     resetRateLimit(limitKey);
-    const redirectTo = profileRole === "admin" ? "/dashboard" : "/data-entry";
+    const redirectTo = getDefaultLandingPath({
+      role: profileRole,
+      isMainAdmin: false,
+      allowedPanels: lookup.assignedPanels,
+    });
     return jsonNoStore({
       user: {
         id: userId,
@@ -337,6 +351,7 @@ export async function POST(req: NextRequest) {
         fullName: body.fullName,
         role: profileRole,
         accountTier: lookup.assignedRole,
+        allowedPanels: lookup.assignedPanels,
         isActive: true,
         isMainAdmin: false,
         isSuperAdmin: lookup.assignedRole === "super_admin",

@@ -12,8 +12,12 @@ import {
   Users,
 } from "lucide-react";
 import {
+  DEFAULT_TIER_PANELS,
   PERMISSION_DEFINITIONS,
+  PORTAL_PANEL_DEFINITIONS,
+  normalizeAllowedPanels,
   type AccountTier,
+  type PortalPanelId,
   type UserPermissions,
 } from "@/lib/domain/permissions";
 import { formatDisplayDateTime } from "@/lib/domain/time";
@@ -79,6 +83,7 @@ export interface UserHierarchyDetailsPayload {
     account_tier: AccountTier;
     account_tier_label: string;
     permissions: UserPermissions;
+    allowed_panels?: PortalPanelId[];
     is_active: boolean;
     is_main_admin: boolean;
     staff_code: string | null;
@@ -314,6 +319,29 @@ export function UserDetailsHierarchyPanel({
               </div>
             );
           })}
+        </div>
+        <div className="border-t border-slate-100 pt-2">
+          <p className="text-[11px] font-semibold text-slate-600 mb-1.5">Visible Navigation Panels</p>
+          <div className="flex flex-wrap gap-1.5">
+            {PORTAL_PANEL_DEFINITIONS.map((panel) => {
+              const panels = profile.is_main_admin
+                ? DEFAULT_TIER_PANELS.super_admin
+                : normalizeAllowedPanels(profile.account_tier, profile.allowed_panels);
+              const enabled = panels.includes(panel.id);
+              return (
+                <span
+                  key={panel.id}
+                  className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                    enabled
+                      ? "border-teal-200 bg-teal-50 text-teal-800"
+                      : "border-slate-200 bg-slate-100 text-slate-400 line-through"
+                  }`}
+                >
+                  {panel.label}
+                </span>
+              );
+            })}
+          </div>
         </div>
       </div>
 

@@ -37,6 +37,7 @@ import {
   X,
 } from "lucide-react";
 import type { SessionUser } from "@/lib/types";
+import { DEFAULT_TIER_PANELS, normalizeAllowedPanels } from "@/lib/domain/permissions";
 import type { RealtimeStatus } from "@/lib/client/use-realtime";
 import type { useIslandPosition } from "@/lib/client/use-island-position";
 import type {
@@ -344,33 +345,44 @@ export function DynamicIsland({
       ],
     };
 
-    if (user.role === "staff") {
-      return [
-        bankGroup,
-        dataEntryGroup,
+    const allowed =
+      user.isMainAdmin || user.isSuperAdmin
+        ? DEFAULT_TIER_PANELS.super_admin
+        : normalizeAllowedPanels(
+            user.accountTier ?? (user.role === "admin" ? "admin" : "staff"),
+            user.allowedPanels
+          );
+
+    const chargebackGroup: PrimaryNavGroup = {
+      id: "chargeback",
+      label: "Chargeback",
+      tooltip: "Disputes, Customer Refunds & Deadlines",
+      href: "/chargeback",
+      icon: ShieldAlert,
+      matchPaths: ["/chargeback"],
+      items: [
         {
-          id: "chargeback",
-          label: "Chargeback",
-          tooltip: "Disputes, Customer Refunds & Deadlines",
-          href: "/chargeback",
+          id: "cb-disputes",
+          label: "Chargebacks & Refunds",
+          description: "Log disputes & inspect open deadlines",
           icon: ShieldAlert,
-          matchPaths: ["/chargeback"],
-          items: [
-            {
-              id: "cb-disputes",
-              label: "Chargebacks & Refunds",
-              description: "Log disputes & inspect open deadlines",
-              icon: ShieldAlert,
-              href: "/chargeback",
-            },
-          ],
+          href: "/chargeback",
         },
-        userGroup,
-      ];
+      ],
+    };
+
+    if (user.role === "staff") {
+      const staffGroups: PrimaryNavGroup[] = [];
+      if (allowed.includes("bank")) staffGroups.push(bankGroup);
+      if (allowed.includes("data_entry")) staffGroups.push(dataEntryGroup);
+      if (allowed.includes("chargeback")) staffGroups.push(chargebackGroup);
+      staffGroups.push(userGroup);
+      return staffGroups;
     }
 
-    return [
-      {
+    const adminGroups: PrimaryNavGroup[] = [];
+    if (allowed.includes("dashboard")) {
+      adminGroups.push({
         id: "dashboard",
         label: "Dashboard",
         tooltip: "Settlements, Payouts & Live Balances",
@@ -407,16 +419,18 @@ export function DynamicIsland({
             href: "/dashboard#settlement-tables",
           },
         ],
-      },
-      bankGroup,
-      dataEntryGroup,
-      {
+      });
+    }
+    if (allowed.includes("bank")) adminGroups.push(bankGroup);
+    if (allowed.includes("data_entry")) adminGroups.push(dataEntryGroup);
+    if (allowed.includes("profit")) {
+      adminGroups.push({
         id: "profit",
         label: "Profit",
         tooltip: "Net Profit, Analytics, Chargebacks & Exports",
         href: "/profit",
         icon: TrendingUp,
-        matchPaths: ["/profit", "/chargeback"],
+        matchPaths: ["/profit", ...(allowed.includes("chargeback") ? ["/chargeback"] : [])],
         items: [
           {
             id: "profit-net",
@@ -432,13 +446,17 @@ export function DynamicIsland({
             icon: Activity,
             href: "/profit?group=daily#analytics-table",
           },
-          {
-            id: "profit-chargebacks",
-            label: "Chargebacks",
-            description: "Disputes, refunds, risk ratios & reversals",
-            icon: ShieldAlert,
-            href: "/chargeback",
-          },
+          ...(allowed.includes("chargeback")
+            ? [
+                {
+                  id: "profit-chargebacks",
+                  label: "Chargebacks",
+                  description: "Disputes, refunds, risk ratios & reversals",
+                  icon: ShieldAlert,
+                  href: "/chargeback",
+                },
+              ]
+            : []),
           {
             id: "profit-reports",
             label: "Financial Reports",
@@ -447,10 +465,23 @@ export function DynamicIsland({
             href: "/profit#scheduled-reports",
           },
         ],
-      },
-      userGroup,
-    ];
-  }, [user.role, unreadCount, onOpenDialog, onOpenTwoFactorModal, onOpenNotifications]);
+      });
+    } else if (allowed.includes("chargeback")) {
+      adminGroups.push(chargebackGroup);
+    }
+    adminGroups.push(userGroup);
+    return adminGroups;
+  }, [
+    user.role,
+    user.isMainAdmin,
+    user.isSuperAdmin,
+    user.accountTier,
+    user.allowedPanels,
+    unreadCount,
+    onOpenDialog,
+    onOpenTwoFactorModal,
+    onOpenNotifications,
+  ]);
 
   const activeGroup = useMemo(
     () => navGroups.find((g) => g.id === openMenu) ?? null,

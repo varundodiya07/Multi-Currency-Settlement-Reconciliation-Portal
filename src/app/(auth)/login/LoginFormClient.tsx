@@ -117,11 +117,15 @@ export function LoginFormClient({ initialError }: { initialError?: string }) {
   return (
     <AuthBackdropShell>
       <div>
-        <h1 className="text-[28px] font-bold tracking-tight text-slate-950 sm:text-[31px]">
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-blue-200/80 bg-blue-50/80 px-2.5 py-0.5 text-[11px] font-semibold text-[#0B3AE6]">
+          <ShieldCheck className="h-3.5 w-3.5" />
+          Email &amp; Password Sign-In · Role-Based 2FA
+        </div>
+        <h1 className="mt-2.5 text-[28px] font-bold tracking-tight text-slate-950 sm:text-[31px]">
           Welcome back
         </h1>
         <p className="mt-1 text-sm text-slate-500">
-          Sign in to manage your settlements.
+          Sign in with your work email and password. Google Authenticator verification prompts automatically only when enabled for your account.
         </p>
       </div>
 

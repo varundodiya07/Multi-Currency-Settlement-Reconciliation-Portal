@@ -2,7 +2,13 @@ import crypto from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import type { SessionUser, UserRole } from "@/lib/types";
-import { normalizePermissions, resolveAccountTier } from "@/lib/domain/permissions";
+import {
+  DEFAULT_TIER_PANELS,
+  normalizeAllowedPanels,
+  normalizePermissions,
+  resolveAccountTier,
+  type PortalPanelId,
+} from "@/lib/domain/permissions";
 import { decryptSensitiveValue } from "./crypto";
 import { getPersistentLocalSecret, getSupabaseEnv, isLocalDevDbMode } from "./runtime";
 import { execServiceQuery } from "./local-pg";
@@ -209,10 +215,11 @@ export async function getSessionUser(): Promise<{ user: SessionUser | null; disa
       is_main_admin: boolean;
       account_tier: string | null;
       permissions: Record<string, unknown> | null;
+      allowed_panels: unknown;
       staff_code: string | null;
     }>(
       `SELECT id, email, full_name, role, is_active, COALESCE(is_main_admin, false) AS is_main_admin,
-              account_tier, permissions, staff_code
+              account_tier, permissions, allowed_panels, staff_code
        FROM public.profiles WHERE id = $1 LIMIT 1`,
       [parsed.userId]
     );
@@ -226,6 +233,9 @@ export async function getSessionUser(): Promise<{ user: SessionUser | null; disa
       account_tier: row.account_tier,
     });
     const perms = normalizePermissions(tier, row.permissions);
+    const allowedPanels = row.is_main_admin
+      ? [...DEFAULT_TIER_PANELS.super_admin]
+      : normalizeAllowedPanels(tier, row.allowed_panels);
 
     return {
       user: {
@@ -238,6 +248,7 @@ export async function getSessionUser(): Promise<{ user: SessionUser | null; disa
         isSuperAdmin: tier === "super_admin",
         accountTier: tier,
         permissions: perms,
+        allowedPanels,
         staffCode: row.staff_code ?? null,
       },
       disabled: false,
@@ -256,11 +267,22 @@ export async function getSessionUser(): Promise<{ user: SessionUser | null; disa
   }
 
   const admin = createSupabaseAdminClient();
-  const { data: profile } = await admin
+  const initialProf = await admin
     .from("profiles")
-    .select("id, email, full_name, role, is_active, is_main_admin, account_tier, permissions, staff_code")
+    .select(
+      "id, email, full_name, role, is_active, is_main_admin, account_tier, permissions, allowed_panels, staff_code"
+    )
     .eq("id", authUser.id)
     .single();
+  let profile = initialProf.data;
+  if (initialProf.error && /allowed_panels/i.test(initialProf.error.message)) {
+    const fallback = await admin
+      .from("profiles")
+      .select("id, email, full_name, role, is_active, is_main_admin, account_tier, permissions, staff_code")
+      .eq("id", authUser.id)
+      .single();
+    profile = fallback.data as typeof profile;
+  }
 
   if (!profile) {
     return { user: null, disabled: false };
@@ -294,6 +316,12 @@ export async function getSessionUser(): Promise<{ user: SessionUser | null; disa
     cloudTier,
     (profile.permissions as Record<string, unknown> | null) ?? null
   );
+  const cloudAllowedPanels = Boolean(profile.is_main_admin)
+    ? [...DEFAULT_TIER_PANELS.super_admin]
+    : normalizeAllowedPanels(
+        cloudTier,
+        (profile as { allowed_panels?: unknown }).allowed_panels
+      );
 
   return {
     user: {
@@ -306,6 +334,7 @@ export async function getSessionUser(): Promise<{ user: SessionUser | null; disa
       isSuperAdmin: cloudTier === "super_admin",
       accountTier: cloudTier,
       permissions: cloudPerms,
+      allowedPanels: cloudAllowedPanels,
       staffCode: (profile.staff_code as string | null) ?? null,
     },
     disabled: false,
@@ -339,6 +368,31 @@ export async function requireMainAdmin(): Promise<SessionUser> {
       403
     );
   }
+  return user;
+}
+
+export function hasPanelAccess(user: SessionUser, panelId: PortalPanelId): boolean {
+  if (user.isMainAdmin || user.accountTier === "super_admin") return true;
+  if (user.role === "staff" && (panelId === "dashboard" || panelId === "profit")) {
+    return false;
+  }
+  const tier = user.accountTier ?? (user.role === "admin" ? "admin" : "staff");
+  const panels = normalizeAllowedPanels(tier, user.allowedPanels);
+  return panels.includes(panelId);
+}
+
+export function enforcePanelAccess(user: SessionUser, panelId: PortalPanelId): void {
+  if (!hasPanelAccess(user, panelId)) {
+    throw new AuthError(
+      `Forbidden: Your account does not have access to the "${panelId}" panel.`,
+      403
+    );
+  }
+}
+
+export async function requirePanelUser(panelId: PortalPanelId): Promise<SessionUser> {
+  const user = await requireAuthenticatedUser();
+  enforcePanelAccess(user, panelId);
   return user;
 }
 

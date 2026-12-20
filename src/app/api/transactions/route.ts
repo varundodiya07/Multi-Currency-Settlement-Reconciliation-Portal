@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { DEFAULT_TIMEZONE, businessDateFromInput } from "@/lib/domain/time";
-import { requireAuthenticatedUser } from "@/lib/server/auth";
+import { requirePanelUser } from "@/lib/server/auth";
 import { callRpc, getAppSettings } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 
@@ -34,7 +34,7 @@ const CreateTxSchema = z.object({
 
 export async function GET(req: NextRequest) {
   try {
-    const actor = await requireAuthenticatedUser();
+    const actor = await requirePanelUser("data_entry");
     const { searchParams } = new URL(req.url);
 
     const search = searchParams.get("q") || "";
@@ -69,7 +69,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const actor = await requireAuthenticatedUser();
+    const actor = await requirePanelUser("data_entry");
     const body = CreateTxSchema.parse(await req.json());
 
     if (

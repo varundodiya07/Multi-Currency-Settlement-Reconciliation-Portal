@@ -1,6 +1,11 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { assertMainAdminOrSensitiveApproval, requireAdmin } from "@/lib/server/auth";
+import {
+  AuthError,
+  assertMainAdminOrSensitiveApproval,
+  hasPanelAccess,
+  requireAdmin,
+} from "@/lib/server/auth";
 import { callRpc } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 
@@ -18,6 +23,9 @@ const EntitySchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const actor = await requireAdmin();
+    if (!hasPanelAccess(actor, "bank") && !hasPanelAccess(actor, "data_entry")) {
+      throw new AuthError("Forbidden: Missing Bank or Data Entry commission access.", 403);
+    }
     await assertMainAdminOrSensitiveApproval(actor, req.headers.get("x-main-admin-totp"));
     const body = EntitySchema.parse(await req.json());
 

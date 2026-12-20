@@ -20,6 +20,7 @@ const MIGRATIONS = [
   "supabase/migrations/0012_user_2fa_governance.sql",
   "supabase/migrations/0013_sessions_and_security_audit.sql",
   "supabase/migrations/0014_user_invitations_and_hierarchy.sql",
+  "supabase/migrations/0015_bank_fields_and_panel_access.sql",
 ];
 
 let db: PGlite;
@@ -1024,5 +1025,40 @@ describe("PostgreSQL Migrations, Acceptance Tests A-D & RLS Enforcement", () => 
       [invId]
     );
     expect(adminInvRows.rows[0]?.assigned_role).toBe("super_admin");
+
+    // 16. Migration 0015 bank metadata, day-by-day daily limit history, and allowed_panels grants
+    const acc0015Res = await asActor<{ r: { id: string; bank_name: string; ifsc_code: string; daily_limit: string; account_category: string } }>(
+      admin,
+      `SELECT public.create_account('ICICI Settlement', 'bank', 'ICIC000991122', 'INR', 0, 0, true, '', $1::uuid, 'Varun Ops', 'ICICI Bank Ltd', 'ICIC0001234', 'corporate', 250000) AS r`,
+      [adminId]
+    );
+    const acc0015Id = acc0015Res.rows[0]!.r.id;
+    expect(acc0015Res.rows[0]!.r.bank_name).toBe("ICICI Bank Ltd");
+    expect(acc0015Res.rows[0]!.r.ifsc_code).toBe("ICIC0001234");
+    expect(acc0015Res.rows[0]!.r.account_category).toBe("corporate");
+
+    await asActor(
+      admin,
+      `SELECT public.update_account_daily_limit($1::uuid, 350000, $2::date, 'Increased day cap')`,
+      [acc0015Id, dateD]
+    );
+    const listAcc0015 = await asActor<{ id: string; daily_limit: string; daily_used_today: string }>(
+      staff,
+      `SELECT id, daily_limit::text, daily_used_today::text FROM public.list_accounts_for_actor() WHERE id = $1::uuid`,
+      [acc0015Id]
+    );
+    expect(Number(listAcc0015.rows[0]?.daily_limit)).toBe(350000);
+
+    const histRows = await asActor<{ previous_limit: string; new_limit: string }>(
+      staff,
+      `SELECT previous_limit::text, new_limit::text FROM public.account_daily_limit_history WHERE account_id = $1::uuid`,
+      [acc0015Id]
+    );
+    expect(histRows.rows.some((r) => Number(r.new_limit) === 350000)).toBe(true);
+
+    // Staff cannot bypass allowed_panels via direct UPDATE
+    await expect(
+      asActor(staff, `UPDATE public.profiles SET allowed_panels = '["dashboard"]'::jsonb WHERE id = $1::uuid`, [staffId])
+    ).rejects.toThrow(/permission denied|row-level security/i);
   });
 });

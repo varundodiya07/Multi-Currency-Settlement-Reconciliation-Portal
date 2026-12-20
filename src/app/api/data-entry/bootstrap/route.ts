@@ -1,5 +1,5 @@
 import { todayBusinessDate } from "@/lib/domain/time";
-import { requireAuthenticatedUser } from "@/lib/server/auth";
+import { requirePanelUser } from "@/lib/server/auth";
 import {
   callTableRpc,
   getAppSettings,
@@ -12,7 +12,7 @@ import type { AccountView } from "@/lib/types";
 
 export async function GET() {
   try {
-    const actor = await requireAuthenticatedUser();
+    const actor = await requirePanelUser("data_entry");
     const [currencies, accounts, settings] = await Promise.all([
       queryCurrencies(actor),
       callTableRpc<AccountView & Record<string, unknown>>(actor, "list_accounts_for_actor", {

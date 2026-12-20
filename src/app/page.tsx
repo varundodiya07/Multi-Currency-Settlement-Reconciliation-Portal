@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { getDefaultLandingPath } from "@/lib/domain/permissions";
 import { getSessionUser, hasAnyProfiles } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
@@ -17,5 +18,5 @@ export default async function HomePage() {
     redirect("/login");
   }
 
-  redirect(user.role === "admin" ? "/dashboard" : "/data-entry");
+  redirect(getDefaultLandingPath(user));
 }

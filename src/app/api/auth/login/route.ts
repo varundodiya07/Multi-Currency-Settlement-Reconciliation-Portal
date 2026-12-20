@@ -2,6 +2,12 @@ import crypto from "node:crypto";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import {
+  DEFAULT_TIER_PANELS,
+  getDefaultLandingPath,
+  normalizeAllowedPanels,
+  resolveAccountTier,
+} from "@/lib/domain/permissions";
+import {
   LOCAL_SESSION_COOKIE,
   createLocalSessionToken,
   deriveCloudSessionTokenId,
@@ -328,7 +334,7 @@ export async function POST(req: NextRequest) {
         staff_code: string | null;
       }>(
         `SELECT u.id, u.email, u.encrypted_password, p.full_name, p.role, p.is_active,
-                COALESCE(p.is_main_admin, false) AS is_main_admin, p.staff_code
+                COALESCE(p.is_main_admin, false) AS is_main_admin, p.account_tier, p.allowed_panels, p.staff_code
          FROM auth.users u
          JOIN public.profiles p ON p.id = u.id
          WHERE lower(u.email) = $1
@@ -336,7 +342,20 @@ export async function POST(req: NextRequest) {
         [email]
       );
 
-      const user = res.rows[0];
+      const user = res.rows[0] as
+        | {
+            id: string;
+            email: string;
+            encrypted_password: string | null;
+            full_name: string;
+            role: "admin" | "staff";
+            is_active: boolean;
+            is_main_admin: boolean;
+            account_tier: string | null;
+            allowed_panels: unknown;
+            staff_code: string | null;
+          }
+        | undefined;
       if (!user || !user.encrypted_password || !verifyPasswordLocal(body.password, user.encrypted_password)) {
         if (user) {
           await execServiceQuery(
@@ -399,7 +418,19 @@ export async function POST(req: NextRequest) {
         mfaVerified: Boolean(body.otpCode),
         rememberMe: Boolean(body.rememberMe),
       });
-      const redirectTo = user.role === "admin" ? "/dashboard" : "/data-entry";
+      const localTier = resolveAccountTier({
+        role: user.role,
+        is_main_admin: Boolean(user.is_main_admin),
+        account_tier: user.account_tier,
+      });
+      const localPanels = user.is_main_admin
+        ? [...DEFAULT_TIER_PANELS.super_admin]
+        : normalizeAllowedPanels(localTier, user.allowed_panels);
+      const redirectTo = getDefaultLandingPath({
+        role: user.role,
+        isMainAdmin: Boolean(user.is_main_admin),
+        allowedPanels: localPanels,
+      });
       const response = jsonNoStore({
         user: {
           id: user.id,
@@ -408,6 +439,7 @@ export async function POST(req: NextRequest) {
           role: user.role,
           isActive: user.is_active,
           isMainAdmin: Boolean(user.is_main_admin),
+          allowedPanels: localPanels,
           staffCode: user.staff_code,
         },
         redirectTo,
@@ -434,11 +466,20 @@ export async function POST(req: NextRequest) {
     }
 
     const admin = createSupabaseAdminClient();
-    const { data: profile } = await admin
+    const initialProf = await admin
       .from("profiles")
-      .select("id, email, full_name, role, is_active, is_main_admin, staff_code")
+      .select("id, email, full_name, role, is_active, is_main_admin, account_tier, allowed_panels, staff_code")
       .eq("id", data.user.id)
       .single();
+    let profile = initialProf.data;
+    if (initialProf.error && /allowed_panels/i.test(initialProf.error.message)) {
+      const fb = await admin
+        .from("profiles")
+        .select("id, email, full_name, role, is_active, is_main_admin, staff_code")
+        .eq("id", data.user.id)
+        .single();
+      profile = fb.data as typeof profile;
+    }
 
     if (!profile || !profile.is_active) {
       await supabase.auth.signOut();
@@ -492,7 +533,22 @@ export async function POST(req: NextRequest) {
       rememberMe: Boolean(body.rememberMe),
     });
 
-    const redirectTo = profile.role === "admin" ? "/dashboard" : "/data-entry";
+    const cloudTier = resolveAccountTier({
+      role: profile.role as "admin" | "staff",
+      is_main_admin: Boolean(profile.is_main_admin),
+      account_tier: (profile as { account_tier?: string | null }).account_tier ?? null,
+    });
+    const cloudPanels = Boolean(profile.is_main_admin)
+      ? [...DEFAULT_TIER_PANELS.super_admin]
+      : normalizeAllowedPanels(
+          cloudTier,
+          (profile as { allowed_panels?: unknown }).allowed_panels
+        );
+    const redirectTo = getDefaultLandingPath({
+      role: profile.role as "admin" | "staff",
+      isMainAdmin: Boolean(profile.is_main_admin),
+      allowedPanels: cloudPanels,
+    });
     return jsonNoStore({
       user: {
         id: profile.id,
@@ -501,6 +557,7 @@ export async function POST(req: NextRequest) {
         role: profile.role,
         isActive: profile.is_active,
         isMainAdmin: Boolean(profile.is_main_admin),
+        allowedPanels: cloudPanels,
         staffCode: (profile.staff_code as string | null) ?? null,
       },
       redirectTo,

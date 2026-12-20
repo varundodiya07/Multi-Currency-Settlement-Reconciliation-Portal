@@ -3,8 +3,11 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { maskIdNumber } from "@/lib/domain/utr";
 import {
+  DEFAULT_TIER_PANELS,
+  evaluatePanelAssignment,
   evaluateRoleAssignment,
   formatTierLabel,
+  normalizeAllowedPanels,
   normalizePermissions,
   resolveAccountTier,
 } from "@/lib/domain/permissions";
@@ -54,6 +57,8 @@ const InviteStaffSchema = z.object({
   role: z.enum(["admin", "staff"]).optional(),
   accountTier: z.enum(["super_admin", "admin", "staff"]).optional(),
   permissions: PermissionsInputSchema,
+  allowedPanels: z.array(z.enum(["dashboard", "bank", "data_entry", "profit", "chargeback"])).optional(),
+  requireTwoFactor: z.boolean().optional(),
   expiryHours: z.coerce.number().int().min(1).max(720).optional().default(48),
   personalEmail: z
     .string()
@@ -90,6 +95,7 @@ export async function GET() {
         role: "admin" | "staff";
         account_tier: string | null;
         permissions: Record<string, unknown> | null;
+        allowed_panels: unknown;
         is_active: boolean;
         is_main_admin: boolean;
         staff_code: string | null;
@@ -118,7 +124,7 @@ export async function GET() {
         last_login_ip: string | null;
       }>(
         `SELECT p.id, p.email, COALESCE(p.personal_email, '') AS personal_email, p.full_name, p.role,
-                p.account_tier, p.permissions, p.is_active,
+                p.account_tier, p.permissions, p.allowed_panels, p.is_active,
                 COALESCE(p.is_main_admin, false) AS is_main_admin,
                 p.staff_code, p.phone_number, p.address, p.govt_id_masked,
                 p.birth_date::text AS birth_date, p.disabled_at::text AS disabled_at,
@@ -175,6 +181,9 @@ export async function GET() {
           ...u,
           account_tier: tier,
           permissions: normalizePermissions(tier, u.permissions),
+          allowed_panels: u.is_main_admin
+            ? [...DEFAULT_TIER_PANELS.super_admin]
+            : normalizeAllowedPanels(tier, u.allowed_panels),
           invite_status: effInvite,
           invite_pending: effInvite === "pending" || (u.invite_pending && effInvite !== "revoked" && effInvite !== "activated"),
         };
@@ -189,6 +198,10 @@ export async function GET() {
           isSuperAdmin: Boolean(actor.isSuperAdmin || actor.isMainAdmin),
           accountTier: actor.accountTier ?? (actor.isMainAdmin ? "super_admin" : "admin"),
           permissions: actor.permissions,
+          allowedPanels:
+            actor.isMainAdmin || actor.isSuperAdmin
+              ? [...DEFAULT_TIER_PANELS.super_admin]
+              : normalizeAllowedPanels(actor.accountTier ?? "admin", actor.allowedPanels),
         },
       });
     }
@@ -199,7 +212,7 @@ export async function GET() {
         admin
           .from("profiles")
           .select(
-            "id, email, personal_email, full_name, role, account_tier, permissions, is_active, is_main_admin, staff_code, phone_number, address, govt_id_masked, birth_date, disabled_at, created_at, activated_at, updated_at, created_by, invited_by, last_modified_by"
+            "id, email, personal_email, full_name, role, account_tier, permissions, allowed_panels, is_active, is_main_admin, staff_code, phone_number, address, govt_id_masked, birth_date, disabled_at, created_at, activated_at, updated_at, created_by, invited_by, last_modified_by"
           )
           .order("is_main_admin", { ascending: false })
           .order("created_at", { ascending: true }),
@@ -263,6 +276,9 @@ export async function GET() {
         ...u,
         account_tier: tier,
         permissions: normalizePermissions(tier, u.permissions as Record<string, unknown>),
+        allowed_panels: Boolean(u.is_main_admin)
+          ? [...DEFAULT_TIER_PANELS.super_admin]
+          : normalizeAllowedPanels(tier, (u as { allowed_panels?: unknown }).allowed_panels),
         created_by: creatorId ? String(creatorId) : null,
         creator_name: creator ? String(creator.full_name) : null,
         creator_staff_code: creator?.staff_code ? String(creator.staff_code) : null,
@@ -291,6 +307,10 @@ export async function GET() {
         isSuperAdmin: Boolean(actor.isSuperAdmin || actor.isMainAdmin),
         accountTier: actor.accountTier ?? (actor.isMainAdmin ? "super_admin" : "admin"),
         permissions: actor.permissions,
+        allowedPanels:
+          actor.isMainAdmin || actor.isSuperAdmin
+            ? [...DEFAULT_TIER_PANELS.super_admin]
+            : normalizeAllowedPanels(actor.accountTier ?? "admin", actor.allowedPanels),
       },
     });
   } catch (err) {
@@ -308,6 +328,11 @@ export async function POST(req: NextRequest) {
     const evalRes = evaluateRoleAssignment(actor, targetTier, body.permissions ?? null);
     if (!evalRes.allowed) {
       return jsonNoStore({ error: evalRes.reason }, 403);
+    }
+
+    const panelEval = evaluatePanelAssignment(actor, evalRes.resolvedTier, body.allowedPanels);
+    if (!panelEval.allowed) {
+      return jsonNoStore({ error: panelEval.reason }, 403);
     }
 
     let authorizedByMainAdminCode = false;
@@ -380,6 +405,7 @@ export async function POST(req: NextRequest) {
       birthDate: birthDateVal ?? "",
       assignedRole: evalRes.resolvedTier,
       assignedRoleLabel: formatTierLabel(evalRes.resolvedTier, false),
+      assignedPanels: panelEval.panels,
     };
 
     let createdUserId = "";
@@ -418,11 +444,11 @@ export async function POST(req: NextRequest) {
 
       await execServiceQuery(
         `INSERT INTO public.profiles (
-           id, email, personal_email, full_name, role, account_tier, permissions,
+           id, email, personal_email, full_name, role, account_tier, permissions, allowed_panels,
            is_active, is_main_admin, staff_code, phone_number, address,
            govt_id_masked, govt_id_encrypted, birth_date, invited_by, created_by, last_modified_by
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, true, false, $8, $9, $10, $11, $12, $13::date, $14, $14, $14)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, true, false, $9, $10, $11, $12, $13, $14::date, $15, $15, $15)`,
         [
           createdUserId,
           email,
@@ -431,6 +457,7 @@ export async function POST(req: NextRequest) {
           evalRes.resolvedRole,
           evalRes.resolvedTier,
           JSON.stringify(evalRes.resolvedPermissions),
+          JSON.stringify(panelEval.panels),
           body.staffCode,
           body.phoneNumber,
           body.address,
@@ -440,6 +467,15 @@ export async function POST(req: NextRequest) {
           actor.id,
         ]
       );
+
+      if (body.requireTwoFactor) {
+        await execServiceQuery(
+          `INSERT INTO public.user_security (user_id, totp_enabled, totp_enforced, updated_at)
+           VALUES ($1, false, true, now())
+           ON CONFLICT (user_id) DO UPDATE SET totp_enforced = true, updated_at = now()`,
+          [createdUserId]
+        );
+      }
     } else {
       const admin = createSupabaseAdminClient();
       const { data: existingProf } = await admin
@@ -486,6 +522,7 @@ export async function POST(req: NextRequest) {
         role: evalRes.resolvedRole,
         account_tier: evalRes.resolvedTier,
         permissions: evalRes.resolvedPermissions,
+        allowed_panels: panelEval.panels,
         is_active: true,
         is_main_admin: false,
         staff_code: body.staffCode,
@@ -502,6 +539,15 @@ export async function POST(req: NextRequest) {
         await admin.auth.admin.deleteUser(createdUserId).catch(() => undefined);
         return jsonNoStore({ error: profErr.message }, 400);
       }
+
+      if (body.requireTwoFactor) {
+        await admin.from("user_security").upsert({
+          user_id: createdUserId,
+          totp_enabled: false,
+          totp_enforced: true,
+          updated_at: new Date().toISOString(),
+        });
+      }
     }
 
     const invite = await createInvitationRecord({
@@ -509,6 +555,7 @@ export async function POST(req: NextRequest) {
       email,
       assignedTier: evalRes.resolvedTier,
       assignedPermissions: evalRes.resolvedPermissions,
+      assignedPanels: panelEval.panels,
       prefillData: prefillPayload,
       expiryHours: body.expiryHours,
       createdBy: actor.id,
@@ -522,6 +569,8 @@ export async function POST(req: NextRequest) {
       staff_code: body.staffCode,
       role: evalRes.resolvedRole,
       account_tier: evalRes.resolvedTier,
+      allowed_panels: panelEval.panels,
+      totp_enforced: Boolean(body.requireTwoFactor),
       expiry_hours: invite.expiryHours,
       expires_at: invite.expiresAt,
       authorized_by_main_admin_totp: authorizedByMainAdminCode,
@@ -540,6 +589,8 @@ export async function POST(req: NextRequest) {
           role: evalRes.resolvedRole,
           account_tier: evalRes.resolvedTier,
           permissions: evalRes.resolvedPermissions,
+          allowed_panels: panelEval.panels,
+          totp_enforced: Boolean(body.requireTwoFactor),
           is_active: true,
           is_main_admin: false,
           staff_code: body.staffCode,

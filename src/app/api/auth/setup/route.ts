@@ -107,10 +107,10 @@ export async function POST(req: NextRequest) {
 
           await tx.query(
             `INSERT INTO public.profiles (
-               id, email, full_name, role, account_tier, permissions, is_active, is_main_admin,
+               id, email, full_name, role, account_tier, permissions, allowed_panels, is_active, is_main_admin,
                staff_code, phone_number, address, govt_id_masked, govt_id_encrypted, birth_date, activated_at
              )
-             VALUES ($1, $2, $3, 'admin', 'super_admin', $4::jsonb, true, true, $5, $6, $7, $8, $9, $10::date, now())`,
+             VALUES ($1, $2, $3, 'admin', 'super_admin', $4::jsonb, $5::jsonb, true, true, $6, $7, $8, $9, $10, $11::date, now())`,
             [
               userId,
               email,
@@ -126,6 +126,7 @@ export async function POST(req: NextRequest) {
                 can_enter_transactions: true,
                 can_log_chargebacks: true,
               }),
+              JSON.stringify(["dashboard", "bank", "data_entry", "profit", "chargeback"]),
               staffCode,
               body.phoneNumber,
               body.address,
@@ -226,6 +227,7 @@ export async function POST(req: NextRequest) {
         can_enter_transactions: true,
         can_log_chargebacks: true,
       },
+      allowed_panels: ["dashboard", "bank", "data_entry", "profit", "chargeback"],
       is_active: true,
       is_main_admin: true,
       staff_code: staffCode,

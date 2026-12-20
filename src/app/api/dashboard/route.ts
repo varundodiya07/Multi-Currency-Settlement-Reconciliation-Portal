@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { requireAdmin } from "@/lib/server/auth";
+import { enforcePanelAccess, requireAdmin } from "@/lib/server/auth";
 import { callRpc, callTableRpc, getAppSettings } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import type { AccountView } from "@/lib/types";
@@ -7,6 +7,7 @@ import type { AccountView } from "@/lib/types";
 export async function GET(req: NextRequest) {
   try {
     const actor = await requireAdmin();
+    enforcePanelAccess(actor, "dashboard");
     const { searchParams } = new URL(req.url);
     const dateFrom = searchParams.get("dateFrom")?.trim() || null;
     const dateTo = searchParams.get("dateTo")?.trim() || null;

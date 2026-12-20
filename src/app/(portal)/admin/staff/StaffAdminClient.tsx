@@ -22,10 +22,14 @@ import {
 } from "lucide-react";
 import { adminFetch } from "@/lib/client/admin-approval";
 import {
+  DEFAULT_TIER_PANELS,
   DEFAULT_TIER_PERMISSIONS,
+  PORTAL_PANEL_DEFINITIONS,
+  normalizeAllowedPanels,
   normalizePermissions,
   PERMISSION_DEFINITIONS,
   type AccountTier,
+  type PortalPanelId,
   type UserPermissions,
 } from "@/lib/domain/permissions";
 import { formatDisplayDateTime } from "@/lib/domain/time";
@@ -45,6 +49,7 @@ interface StaffUserRow {
   role: "admin" | "staff";
   account_tier: AccountTier;
   permissions: UserPermissions;
+  allowed_panels?: PortalPanelId[];
   is_active: boolean;
   is_main_admin: boolean;
   staff_code: string | null;
@@ -77,6 +82,7 @@ interface ActorCapabilities {
   isSuperAdmin: boolean;
   accountTier: AccountTier;
   permissions: UserPermissions;
+  allowedPanels?: PortalPanelId[];
 }
 
 const EXPIRY_OPTIONS = [
@@ -125,6 +131,10 @@ export function StaffAdminClient({
   const [invitePerms, setInvitePerms] = useState<UserPermissions>({
     ...DEFAULT_TIER_PERMISSIONS.admin,
   });
+  const [invitePanels, setInvitePanels] = useState<PortalPanelId[]>([
+    ...DEFAULT_TIER_PANELS.staff,
+  ]);
+  const [inviteRequire2FA, setInviteRequire2FA] = useState<boolean>(false);
   const [phoneNumber, setPhoneNumber] = useState("");
   const [address, setAddress] = useState("");
   const [govtId, setGovtId] = useState("");
@@ -154,6 +164,10 @@ export function StaffAdminClient({
   const [editPermsVal, setEditPermsVal] = useState<UserPermissions>({
     ...DEFAULT_TIER_PERMISSIONS.admin,
   });
+  const [editPanelsVal, setEditPanelsVal] = useState<PortalPanelId[]>([
+    ...DEFAULT_TIER_PANELS.staff,
+  ]);
+  const [editRequire2FAVal, setEditRequire2FAVal] = useState<boolean>(false);
 
   // Main Admin Email Change Modal (3-Factor Verified)
   const [emailTarget, setEmailTarget] = useState<StaffUserRow | null>(null);
@@ -296,6 +310,8 @@ export function StaffAdminClient({
           role: serverRole,
           accountTier: role,
           permissions: boundedPerms,
+          allowedPanels: invitePanels,
+          requireTwoFactor: inviteRequire2FA,
           expiryHours,
           phoneNumber,
           address,
@@ -347,6 +363,8 @@ export function StaffAdminClient({
       setRole("staff");
       setExpiryHours(48);
       setInvitePerms({ ...DEFAULT_TIER_PERMISSIONS.admin });
+      setInvitePanels([...DEFAULT_TIER_PANELS.staff]);
+      setInviteRequire2FA(false);
       await loadUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Invite failed");
@@ -515,6 +533,12 @@ export function StaffAdminClient({
     setEditBirthDateVal(u.birth_date ?? "");
     setEditGovtIdVal("");
     setEditPermsVal(normalizePermissions(u.account_tier, u.permissions));
+    setEditPanelsVal(
+      u.is_main_admin
+        ? [...DEFAULT_TIER_PANELS.super_admin]
+        : normalizeAllowedPanels(u.account_tier, u.allowed_panels)
+    );
+    setEditRequire2FAVal(Boolean(u.totp_enforced || u.totp_enabled));
   };
 
   const saveEditProfile = async (e: React.FormEvent) => {
@@ -537,6 +561,10 @@ export function StaffAdminClient({
           ...(editingUser.account_tier === "admin" && !editingUser.is_main_admin && canManageRoles
             ? { permissions: editPermsVal }
             : {}),
+          ...(!editingUser.is_main_admin
+            ? { allowedPanels: editPanelsVal }
+            : {}),
+          requireTwoFactor: editRequire2FAVal,
         }),
       });
       const json = (await res.json()) as { error?: string };
@@ -709,7 +737,16 @@ export function StaffAdminClient({
               <select
                 id="st-role"
                 value={role}
-                onChange={(e) => setRole(e.target.value as AccountTier)}
+                onChange={(e) => {
+                  const nextRole = e.target.value as AccountTier;
+                  setRole(nextRole);
+                  const actorOwned = actorCaps.allowedPanels;
+                  setInvitePanels(
+                    DEFAULT_TIER_PANELS[nextRole].filter(
+                      (p) => isSuperAdmin || !actorOwned || actorOwned.includes(p)
+                    )
+                  );
+                }}
                 className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm"
               >
                 {canCreateStaff ? <option value="staff">Staff / Operator</option> : null}
@@ -806,6 +843,97 @@ export function StaffAdminClient({
                 placeholder="Residential / Office address"
                 className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-300 px-3"
               />
+            </div>
+          </div>
+
+          {/* Per-User Panel Access Selection & Login Auth Selection Base */}
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 text-xs">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2 lg:col-span-8">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-bold text-slate-900">
+                  Visible Portal Panels (User Shows Only Checked Tabs)
+                </p>
+                <span className="text-[11px] text-slate-500">
+                  {role === "staff"
+                    ? "Staff accounts may access Bank, Data Entry & Chargeback only"
+                    : "Admin may access any selected panel"}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                {PORTAL_PANEL_DEFINITIONS.map((panel) => {
+                  const allowedByRole = DEFAULT_TIER_PANELS[role].includes(panel.id);
+                  const actorHas =
+                    isSuperAdmin ||
+                    !actorCaps.allowedPanels ||
+                    actorCaps.allowedPanels.includes(panel.id);
+                  const enabled = allowedByRole && actorHas;
+                  const checked = enabled && invitePanels.includes(panel.id);
+                  return (
+                    <label
+                      key={panel.id}
+                      className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 ${
+                        enabled
+                          ? "border-slate-200 bg-white text-slate-800 cursor-pointer"
+                          : "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        disabled={!enabled}
+                        checked={checked}
+                        onChange={(e) => {
+                          setInvitePanels((prev) => {
+                            if (e.target.checked) {
+                              return prev.includes(panel.id) ? prev : [...prev, panel.id];
+                            }
+                            const next = prev.filter((id) => id !== panel.id);
+                            return next.length > 0 ? next : prev;
+                          });
+                        }}
+                        className="h-3.5 w-3.5 accent-teal-600"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-semibold leading-tight truncate">{panel.label}</p>
+                        {!allowedByRole ? (
+                          <p className="text-[10px] text-slate-400">Admin only</p>
+                        ) : null}
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2 lg:col-span-4">
+              <p className="font-bold text-slate-900">Login Authentication Mode</p>
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="invite-auth-mode"
+                    checked={!inviteRequire2FA}
+                    onChange={() => setInviteRequire2FA(false)}
+                    className="h-3.5 w-3.5 accent-teal-600"
+                  />
+                  <div>
+                    <p className="font-semibold text-slate-900">Email &amp; Password Only</p>
+                    <p className="text-[10px] text-slate-500">User can still opt into 2FA later</p>
+                  </div>
+                </label>
+                <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="invite-auth-mode"
+                    checked={inviteRequire2FA}
+                    onChange={() => setInviteRequire2FA(true)}
+                    className="h-3.5 w-3.5 accent-teal-600"
+                  />
+                  <div>
+                    <p className="font-semibold text-slate-900">Require Google Auth (2FA)</p>
+                    <p className="text-[10px] text-slate-500">Prompts QR setup on sign-in</p>
+                  </div>
+                </label>
+              </div>
             </div>
           </div>
 
@@ -1095,6 +1223,30 @@ export function StaffAdminClient({
                     {u.address ? (
                       <p className="text-[11px] text-slate-500">Address: {u.address}</p>
                     ) : null}
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      <span className="text-[10px] font-semibold text-slate-500 mr-0.5">
+                        Panels:
+                      </span>
+                      {PORTAL_PANEL_DEFINITIONS.map((panel) => {
+                        const activePanel = (
+                          u.is_main_admin
+                            ? DEFAULT_TIER_PANELS.super_admin
+                            : normalizeAllowedPanels(u.account_tier, u.allowed_panels)
+                        ).includes(panel.id);
+                        return (
+                          <span
+                            key={panel.id}
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              activePanel
+                                ? "bg-teal-50 text-teal-800 border border-teal-200"
+                                : "bg-slate-100 text-slate-400 line-through"
+                            }`}
+                          >
+                            {panel.label}
+                          </span>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap gap-2">
@@ -1563,6 +1715,72 @@ export function StaffAdminClient({
                 className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-300 px-3"
               />
             </div>
+            {!editingUser.is_main_admin ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                <p className="font-bold text-slate-900">Visible Portal Panels</p>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  {PORTAL_PANEL_DEFINITIONS.map((panel) => {
+                    const allowedByTier = DEFAULT_TIER_PANELS[editingUser.account_tier].includes(
+                      panel.id
+                    );
+                    const actorHas =
+                      isSuperAdmin ||
+                      !actorCaps.allowedPanels ||
+                      actorCaps.allowedPanels.includes(panel.id);
+                    const enabled = allowedByTier && actorHas;
+                    return (
+                      <label key={panel.id} className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          disabled={!enabled}
+                          checked={enabled && editPanelsVal.includes(panel.id)}
+                          onChange={(e) => {
+                            setEditPanelsVal((prev) => {
+                              if (e.target.checked) {
+                                return prev.includes(panel.id) ? prev : [...prev, panel.id];
+                              }
+                              const next = prev.filter((id) => id !== panel.id);
+                              return next.length > 0 ? next : prev;
+                            });
+                          }}
+                          className="h-3.5 w-3.5 accent-teal-600"
+                        />
+                        <span className={enabled ? "text-slate-800" : "text-slate-400"}>
+                          {panel.label}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <p className="font-bold text-slate-900">Login Authentication Mode (Auth Selection)</p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="edit-auth-mode"
+                    checked={!editRequire2FAVal}
+                    onChange={() => setEditRequire2FAVal(false)}
+                    className="h-3.5 w-3.5 accent-teal-600"
+                  />
+                  <span className="font-medium text-slate-800">Email &amp; Password Only</span>
+                </label>
+                <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="edit-auth-mode"
+                    checked={editRequire2FAVal}
+                    onChange={() => setEditRequire2FAVal(true)}
+                    className="h-3.5 w-3.5 accent-teal-600"
+                  />
+                  <span className="font-medium text-slate-800">Require Google Auth (2FA)</span>
+                </label>
+              </div>
+            </div>
+
             {editingUser.account_tier === "admin" && !editingUser.is_main_admin && canManageRoles ? (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
                 <p className="font-bold text-slate-900">Assigned Administrator Permissions</p>

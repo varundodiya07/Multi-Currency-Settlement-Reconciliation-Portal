@@ -73,10 +73,13 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await expect(adminPage).toHaveURL(/\/bank/);
 
     await adminPage.click('button:has-text("Add Bank / Wallet")');
-    await adminPage.fill('div[role="dialog"] input[type="text"] >> nth=0', "HDFC Test INR");
-    await adminPage.fill('div[role="dialog"] input[type="text"] >> nth=1', "IN99HDFC0000123456");
-    await adminPage.fill('div[role="dialog"] input[type="text"] >> nth=2', "0");
-    await adminPage.fill('div[role="dialog"] input[type="text"] >> nth=3', "500");
+    await expect(adminPage.locator('div[role="dialog"]')).not.toContainText("Opening Balance");
+    await expect(adminPage.locator('div[role="dialog"]')).not.toContainText("Low-Balance Alert Limit");
+    await adminPage.fill('div[role="dialog"] input[type="text"] >> nth=0', "HDFC Settlement Ops");
+    await adminPage.fill('div[role="dialog"] input[type="text"] >> nth=1', "HDFC Test INR");
+    await adminPage.fill('div[role="dialog"] input[type="text"] >> nth=2', "IN99HDFC0000123456");
+    await adminPage.fill('div[role="dialog"] input[type="text"] >> nth=3', "HDFC0001234");
+    await adminPage.fill('div[role="dialog"] input[type="text"] >> nth=4', "500000");
     await adminPage.click('div[role="dialog"] button:has-text("Save Account")');
     await expect(adminPage.locator("text=HDFC Test INR").first()).toBeVisible();
 
@@ -491,9 +494,10 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     // Verify Admin can Add, Archive (Remove), Recover, and Permanently Delete an unreferenced bank account
     await adminPage.click('button:has-text("Add Bank / Wallet")');
     const accModal = adminPage.locator('div[role="dialog"]');
-    await accModal.locator("input").nth(0).fill("Temp Vault EUR");
-    await accModal.locator("select").nth(1).selectOption("EUR");
-    await accModal.locator("input").nth(1).fill("DE89TEMP00001122");
+    await accModal.locator("input").nth(0).fill("Temp EUR Holder");
+    await accModal.locator("input").nth(1).fill("Temp Vault EUR");
+    await accModal.locator("input").nth(2).fill("DE89TEMP00001122");
+    await accModal.locator("select").nth(2).selectOption("EUR");
     await accModal.locator('button:has-text("Save Account")').click();
     const tempCard = adminPage.locator('div.rounded-xl', { hasText: "Temp Vault EUR" }).first();
     await expect(tempCard).toContainText("DE89TEMP00001122");
@@ -1370,6 +1374,71 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await expect(hierarchyModal).toContainText("Tier Three Staff");
     await expect(hierarchyModal).toContainText("auth.invite_activated");
     await hierarchyModal.locator('button[aria-label="Close User Details"]').click();
+
+    // 7. Day-by-Day Daily Limit Edit, 2-Tab Commission Views, Auth Selection & Per-User Panel Filtering
+    await adminPage.goto("/bank");
+    const hdfcCard = adminPage
+      .locator("section#currency-balances div.rounded-xl", { hasText: "HDFC Test INR" })
+      .first();
+    await hdfcCard.locator('button:has-text("Daily Limit")').click();
+    const limitModal = adminPage.locator('div[role="dialog"]', { hasText: "Day-by-Day Account Limit" });
+    await expect(limitModal).toBeVisible();
+    await limitModal.locator('input[inputMode="decimal"]').fill("250000");
+    await limitModal.locator('input[type="text"]').last().fill("E2E daily cap adjustment");
+    await limitModal.locator('button:has-text("Save Daily Limit")').click();
+    await expect(hdfcCard).toContainText("250,000.00");
+
+    // 2-Tab Commission separation in Bank
+    await adminPage.click('button:has-text("Entities, Rates & KYC")');
+    await expect(adminPage.locator('button[role="tab"]:has-text("Merchant Commission")')).toBeVisible();
+    await expect(adminPage.locator('button[role="tab"]:has-text("Trader / Commission")')).toBeVisible();
+    await expect(adminPage.locator("text=Apex INR Merch").first()).toBeVisible();
+    await adminPage.click('button[role="tab"]:has-text("Trader / Commission")');
+    await expect(adminPage.locator("text=Indus INR Trader").first()).toBeVisible();
+
+    // 2-Tab Commission separation inside Data Entry
+    await adminPage.goto("/data-entry");
+    await adminPage.click('button[role="tab"]:has-text("Commission")');
+    await expect(adminPage.locator('button[role="tab"]:has-text("Merchant Commission")')).toBeVisible();
+    await expect(adminPage.locator("text=Apex INR Merch").first()).toBeVisible();
+    await adminPage.click('button[role="tab"]:has-text("Trader / Commission")');
+    await expect(adminPage.locator("text=Indus INR Trader").first()).toBeVisible();
+    await adminPage.click('button[role="tab"]:has-text("Data Entry & Ledger")');
+
+    // Main Admin restricts STF-401 (Tier Three Staff) panels exclusively to Data Entry
+    await adminPage.goto("/admin/staff");
+    const stf401Card = adminPage.locator("section div.p-4", { hasText: "tier3staff@e2e.local" });
+    await stf401Card.locator('button:has-text("Edit Profile")').click();
+    const editStfModal = adminPage.locator('div[role="dialog"]', { hasText: "Edit Profile — tier3staff@e2e.local" });
+    await editStfModal.locator('label:has-text("Bank") input[type="checkbox"]').uncheck();
+    await editStfModal.locator('label:has-text("Chargeback") input[type="checkbox"]').uncheck();
+    await editStfModal.locator('button:has-text("Save Profile")').click();
+    await expect(stf401Card).toContainText("Data Entry");
+
+    // Verify STF-401 immediately sees ONLY Data Entry in Sidebar & Dynamic Island, and direct /bank redirects + API 403
+    await tier3Page.reload();
+    const tier3SidebarLinks = await tier3Page
+      .locator('aside nav[aria-label="Primary navigation"] a')
+      .allTextContents();
+    expect(tier3SidebarLinks.map((t) => t.trim())).toEqual(["Data Entry"]);
+    await expect(tier3Page.locator('[data-testid="island-tab-bank"]')).toHaveCount(0);
+    await expect(tier3Page.locator('[data-testid="island-tab-chargeback"]')).toHaveCount(0);
+    await expect(tier3Page.locator('[data-testid="island-tab-data-entry"]')).toBeVisible();
+    await tier3Page.goto("/bank");
+    await expect(tier3Page).toHaveURL(/\/data-entry/);
+    const bankApiStatus = await tier3Page.evaluate(async () => {
+      const r = await fetch("/api/bank/overview");
+      return r.status;
+    });
+    expect(bankApiStatus).toBe(403);
+
+    // User Side Auth Selection verification (Email & Password Only vs Google Authenticator 2FA)
+    await tier3Page.click('[data-testid="island-tab-user"]');
+    await tier3Page.click('button[role="menuitem"]:has-text("Google Authenticator (TOTP)")');
+    const tier3AuthDialog = tier3Page.locator('div[role="dialog"]', { hasText: "Google Authenticator" });
+    await expect(tier3AuthDialog).toContainText("Email & Password Only");
+    await expect(tier3AuthDialog).toContainText("Google Authenticator (2FA)");
+    await tier3Page.keyboard.press("Escape");
 
     await tier3Context.close();
     await delContext.close();

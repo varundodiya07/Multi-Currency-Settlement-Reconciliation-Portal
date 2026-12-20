@@ -28,6 +28,11 @@ import {
 } from "lucide-react";
 import type { SessionUser } from "@/lib/types";
 import {
+  DEFAULT_TIER_PANELS,
+  normalizeAllowedPanels,
+  type PortalPanelId,
+} from "@/lib/domain/permissions";
+import {
   MAIN_ADMIN_APPROVAL_EVENT,
   type MainAdminApprovalRequestDetail,
 } from "@/lib/client/admin-approval";
@@ -49,23 +54,24 @@ import {
 } from "@/components/auth/UserSecurityDialogs";
 
 interface NavItem {
+  id: PortalPanelId;
   href: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }
 
 const ADMIN_TABS: NavItem[] = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/bank", label: "Bank", icon: Landmark },
-  { href: "/data-entry", label: "Data Entry", icon: FilePlus2 },
-  { href: "/profit", label: "Profit", icon: TrendingUp },
-  { href: "/chargeback", label: "Chargeback", icon: ShieldAlert },
+  { id: "dashboard", href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { id: "bank", href: "/bank", label: "Bank", icon: Landmark },
+  { id: "data_entry", href: "/data-entry", label: "Data Entry", icon: FilePlus2 },
+  { id: "profit", href: "/profit", label: "Profit", icon: TrendingUp },
+  { id: "chargeback", href: "/chargeback", label: "Chargeback", icon: ShieldAlert },
 ];
 
 const STAFF_TABS: NavItem[] = [
-  { href: "/bank", label: "Bank", icon: Landmark },
-  { href: "/data-entry", label: "Data Entry", icon: FilePlus2 },
-  { href: "/chargeback", label: "Chargeback", icon: ShieldAlert },
+  { id: "bank", href: "/bank", label: "Bank", icon: Landmark },
+  { id: "data_entry", href: "/data-entry", label: "Data Entry", icon: FilePlus2 },
+  { id: "chargeback", href: "/chargeback", label: "Chargeback", icon: ShieldAlert },
 ];
 
 function SyncPill({ status }: { status: RealtimeStatus }) {
@@ -278,7 +284,16 @@ export function PortalShell({
     }
   }, []);
 
-  const tabs = user.role === "admin" ? ADMIN_TABS : STAFF_TABS;
+  const allowedPanels =
+    user.isMainAdmin || user.isSuperAdmin
+      ? DEFAULT_TIER_PANELS.super_admin
+      : normalizeAllowedPanels(
+          user.accountTier ?? (user.role === "admin" ? "admin" : "staff"),
+          user.allowedPanels
+        );
+  const tabs = (user.role === "admin" ? ADMIN_TABS : STAFF_TABS).filter((t) =>
+    allowedPanels.includes(t.id)
+  );
 
   const { status, retryConnection } = useRealtimeSync({
     enabled: true,
