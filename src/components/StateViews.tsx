@@ -6,18 +6,27 @@ import { AlertTriangle, RefreshCw, Inbox } from "lucide-react";
 export function LoadingPanel({ label = "Loading ledger data..." }: { label?: string }) {
   return (
     <div
-      className="rounded-2xl border border-white/80 bg-white/75 p-6 shadow-sm backdrop-blur-xl"
+      className="rounded-2xl border border-white/80 bg-white/75 p-5 shadow-sm backdrop-blur-xl dark:border-white/15 dark:bg-black/80"
       role="status"
       aria-live="polite"
+      aria-label={label}
     >
-      <div className="flex items-center gap-3 text-sm font-medium text-slate-600">
-        <RefreshCw className="h-4 w-4 animate-spin text-teal-600" />
-        <span>{label}</span>
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+          <span className="h-2.5 w-2.5 rounded-full bg-teal-500 animate-pulse" />
+          <span>{label}</span>
+        </div>
+        <div className="skeleton-block h-5 w-20 rounded-full" />
       </div>
-      <div className="mt-4 space-y-3">
-        <div className="h-4 w-2/3 animate-pulse rounded-lg bg-slate-200/70" />
-        <div className="h-4 w-full animate-pulse rounded-lg bg-slate-200/60" />
-        <div className="h-4 w-4/5 animate-pulse rounded-lg bg-slate-200/50" />
+      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="skeleton-block h-16 rounded-xl" />
+        <div className="skeleton-block h-16 rounded-xl" />
+        <div className="skeleton-block h-16 rounded-xl" />
+      </div>
+      <div className="mt-4 space-y-2.5">
+        <div className="skeleton-block h-4 w-2/3 rounded-lg" />
+        <div className="skeleton-block h-4 w-full rounded-lg" />
+        <div className="skeleton-block h-4 w-4/5 rounded-lg" />
       </div>
     </div>
   );

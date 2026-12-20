@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { cache } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import type { SessionUser, UserRole } from "@/lib/types";
@@ -191,155 +192,156 @@ export async function revokeUserSessionByTokenId(sessionTokenId: string): Promis
     .then(() => undefined, () => undefined);
 }
 
-export async function getSessionUser(): Promise<{ user: SessionUser | null; disabled: boolean }> {
-  if (isLocalDevDbMode()) {
-    const cookieStore = await cookies();
-    const token = cookieStore.get(LOCAL_SESSION_COOKIE)?.value;
-    const parsed = verifyLocalSessionTokenPayload(token);
-    if (!parsed) return { user: null, disabled: false };
+export const getSessionUser = cache(
+  async (): Promise<{ user: SessionUser | null; disabled: boolean }> => {
+    if (isLocalDevDbMode()) {
+      const cookieStore = await cookies();
+      const token = cookieStore.get(LOCAL_SESSION_COOKIE)?.value;
+      const parsed = verifyLocalSessionTokenPayload(token);
+      if (!parsed) return { user: null, disabled: false };
 
-    const revRes = await execServiceQuery<{ revoked_at: string | null }>(
-      `SELECT revoked_at FROM public.user_sessions WHERE session_token_id = $1 LIMIT 1`,
-      [parsed.jti]
-    ).catch(() => ({ rows: [] as Array<{ revoked_at: string | null }> }));
-    if (revRes.rows[0]?.revoked_at) {
+      const res = await execServiceQuery<{
+        id: string;
+        email: string;
+        full_name: string;
+        role: UserRole;
+        is_active: boolean;
+        is_main_admin: boolean;
+        account_tier: string | null;
+        permissions: Record<string, unknown> | null;
+        allowed_panels: unknown;
+        staff_code: string | null;
+        session_revoked_at: string | null;
+      }>(
+        `SELECT p.id, p.email, p.full_name, p.role, p.is_active,
+                COALESCE(p.is_main_admin, false) AS is_main_admin,
+                p.account_tier, p.permissions, p.allowed_panels, p.staff_code,
+                s.revoked_at::text AS session_revoked_at
+         FROM public.profiles p
+         LEFT JOIN public.user_sessions s ON s.session_token_id = $2
+         WHERE p.id = $1
+         LIMIT 1`,
+        [parsed.userId, parsed.jti]
+      );
+      const row = res.rows[0];
+      if (!row || row.session_revoked_at) return { user: null, disabled: false };
+      if (!row.is_active) return { user: null, disabled: true };
+
+      const tier = resolveAccountTier({
+        role: row.role,
+        is_main_admin: Boolean(row.is_main_admin),
+        account_tier: row.account_tier,
+      });
+      const perms = normalizePermissions(tier, row.permissions);
+      const allowedPanels = row.is_main_admin
+        ? [...DEFAULT_TIER_PANELS.super_admin]
+        : normalizeAllowedPanels(tier, row.allowed_panels);
+
+      return {
+        user: {
+          id: row.id,
+          email: row.email,
+          fullName: row.full_name,
+          role: row.role,
+          isActive: row.is_active,
+          isMainAdmin: Boolean(row.is_main_admin),
+          isSuperAdmin: tier === "super_admin",
+          accountTier: tier,
+          permissions: perms,
+          allowedPanels,
+          staffCode: row.staff_code ?? null,
+        },
+        disabled: false,
+      };
+    }
+
+    // Supabase Cloud mode: parallelize auth calls + profile & revocation check
+    const supabase = await createSupabaseServerClient();
+    const [{ data: { user: authUser }, error }, { data: { session: cloudSession } }] =
+      await Promise.all([supabase.auth.getUser(), supabase.auth.getSession()]);
+
+    if (error || !authUser) {
       return { user: null, disabled: false };
     }
 
-    const res = await execServiceQuery<{
-      id: string;
-      email: string;
-      full_name: string;
-      role: UserRole;
-      is_active: boolean;
-      is_main_admin: boolean;
-      account_tier: string | null;
-      permissions: Record<string, unknown> | null;
-      allowed_panels: unknown;
-      staff_code: string | null;
-    }>(
-      `SELECT id, email, full_name, role, is_active, COALESCE(is_main_admin, false) AS is_main_admin,
-              account_tier, permissions, allowed_panels, staff_code
-       FROM public.profiles WHERE id = $1 LIMIT 1`,
-      [parsed.userId]
-    );
-    const row = res.rows[0];
-    if (!row) return { user: null, disabled: false };
-    if (!row.is_active) return { user: null, disabled: true };
+    const admin = createSupabaseAdminClient();
+    const cloudTokenId = deriveCloudSessionTokenId(cloudSession?.access_token);
 
-    const tier = resolveAccountTier({
-      role: row.role,
-      is_main_admin: Boolean(row.is_main_admin),
-      account_tier: row.account_tier,
+    const [initialProf, revCheck] = await Promise.all([
+      admin
+        .from("profiles")
+        .select(
+          "id, email, full_name, role, is_active, is_main_admin, account_tier, permissions, allowed_panels, staff_code"
+        )
+        .eq("id", authUser.id)
+        .single(),
+      cloudTokenId
+        ? admin
+            .from("user_sessions")
+            .select("revoked_at")
+            .eq("session_token_id", cloudTokenId)
+            .single()
+        : Promise.resolve({ data: null }),
+    ]);
+
+    let profile = initialProf.data;
+    if (initialProf.error && /allowed_panels/i.test(initialProf.error.message)) {
+      const fallback = await admin
+        .from("profiles")
+        .select(
+          "id, email, full_name, role, is_active, is_main_admin, account_tier, permissions, staff_code"
+        )
+        .eq("id", authUser.id)
+        .single();
+      profile = fallback.data as typeof profile;
+    }
+
+    if (revCheck.data?.revoked_at) {
+      await supabase.auth.signOut();
+      return { user: null, disabled: false };
+    }
+
+    if (!profile) {
+      return { user: null, disabled: false };
+    }
+    if (!profile.is_active) {
+      return { user: null, disabled: true };
+    }
+
+    const cloudTier = resolveAccountTier({
+      role: profile.role as UserRole,
+      is_main_admin: Boolean(profile.is_main_admin),
+      account_tier: (profile.account_tier as string | null) ?? null,
     });
-    const perms = normalizePermissions(tier, row.permissions);
-    const allowedPanels = row.is_main_admin
+    const cloudPerms = normalizePermissions(
+      cloudTier,
+      (profile.permissions as Record<string, unknown> | null) ?? null
+    );
+    const cloudAllowedPanels = Boolean(profile.is_main_admin)
       ? [...DEFAULT_TIER_PANELS.super_admin]
-      : normalizeAllowedPanels(tier, row.allowed_panels);
+      : normalizeAllowedPanels(
+          cloudTier,
+          (profile as { allowed_panels?: unknown }).allowed_panels
+        );
 
     return {
       user: {
-        id: row.id,
-        email: row.email,
-        fullName: row.full_name,
-        role: row.role,
-        isActive: row.is_active,
-        isMainAdmin: Boolean(row.is_main_admin),
-        isSuperAdmin: tier === "super_admin",
-        accountTier: tier,
-        permissions: perms,
-        allowedPanels,
-        staffCode: row.staff_code ?? null,
+        id: profile.id,
+        email: profile.email,
+        fullName: profile.full_name,
+        role: profile.role as UserRole,
+        isActive: Boolean(profile.is_active),
+        isMainAdmin: Boolean(profile.is_main_admin),
+        isSuperAdmin: cloudTier === "super_admin",
+        accountTier: cloudTier,
+        permissions: cloudPerms,
+        allowedPanels: cloudAllowedPanels,
+        staffCode: (profile.staff_code as string | null) ?? null,
       },
       disabled: false,
     };
   }
-
-  // Supabase Cloud mode
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user: authUser },
-    error,
-  } = await supabase.auth.getUser();
-
-  if (error || !authUser) {
-    return { user: null, disabled: false };
-  }
-
-  const admin = createSupabaseAdminClient();
-  const initialProf = await admin
-    .from("profiles")
-    .select(
-      "id, email, full_name, role, is_active, is_main_admin, account_tier, permissions, allowed_panels, staff_code"
-    )
-    .eq("id", authUser.id)
-    .single();
-  let profile = initialProf.data;
-  if (initialProf.error && /allowed_panels/i.test(initialProf.error.message)) {
-    const fallback = await admin
-      .from("profiles")
-      .select("id, email, full_name, role, is_active, is_main_admin, account_tier, permissions, staff_code")
-      .eq("id", authUser.id)
-      .single();
-    profile = fallback.data as typeof profile;
-  }
-
-  if (!profile) {
-    return { user: null, disabled: false };
-  }
-  if (!profile.is_active) {
-    return { user: null, disabled: true };
-  }
-
-  const {
-    data: { session: cloudSession },
-  } = await supabase.auth.getSession();
-  const cloudTokenId = deriveCloudSessionTokenId(cloudSession?.access_token);
-  if (cloudTokenId) {
-    const { data: revRow } = await admin
-      .from("user_sessions")
-      .select("revoked_at")
-      .eq("session_token_id", cloudTokenId)
-      .single();
-    if (revRow?.revoked_at) {
-      await supabase.auth.signOut();
-      return { user: null, disabled: false };
-    }
-  }
-
-  const cloudTier = resolveAccountTier({
-    role: profile.role as UserRole,
-    is_main_admin: Boolean(profile.is_main_admin),
-    account_tier: (profile.account_tier as string | null) ?? null,
-  });
-  const cloudPerms = normalizePermissions(
-    cloudTier,
-    (profile.permissions as Record<string, unknown> | null) ?? null
-  );
-  const cloudAllowedPanels = Boolean(profile.is_main_admin)
-    ? [...DEFAULT_TIER_PANELS.super_admin]
-    : normalizeAllowedPanels(
-        cloudTier,
-        (profile as { allowed_panels?: unknown }).allowed_panels
-      );
-
-  return {
-    user: {
-      id: profile.id,
-      email: profile.email,
-      fullName: profile.full_name,
-      role: profile.role as UserRole,
-      isActive: Boolean(profile.is_active),
-      isMainAdmin: Boolean(profile.is_main_admin),
-      isSuperAdmin: cloudTier === "super_admin",
-      accountTier: cloudTier,
-      permissions: cloudPerms,
-      allowedPanels: cloudAllowedPanels,
-      staffCode: (profile.staff_code as string | null) ?? null,
-    },
-    disabled: false,
-  };
-}
+);
 
 export async function requireAuthenticatedUser(): Promise<SessionUser> {
   const { user, disabled } = await getSessionUser();
@@ -539,12 +541,20 @@ export async function assertMainAdminOrSensitiveApproval(
   return { approvedByMainAdminTotp: true };
 }
 
-export async function hasAnyProfiles(): Promise<boolean> {
+const globalForProfiles = globalThis as unknown as {
+  __cloudHasProfilesUntil?: number;
+};
+
+export const hasAnyProfiles = cache(async (): Promise<boolean> => {
   if (isLocalDevDbMode()) {
-    const res = await execServiceQuery<{ count: string }>(
-      `SELECT COUNT(*)::text AS count FROM public.profiles`
+    const res = await execServiceQuery<{ has_any: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM public.profiles) AS has_any`
     );
-    return Number(res.rows[0]?.count ?? "0") > 0;
+    return Boolean(res.rows[0]?.has_any);
+  }
+
+  if (globalForProfiles.__cloudHasProfilesUntil && Date.now() < globalForProfiles.__cloudHasProfilesUntil) {
+    return true;
   }
 
   const admin = createSupabaseAdminClient();
@@ -554,5 +564,9 @@ export async function hasAnyProfiles(): Promise<boolean> {
   if (error) {
     throw new Error(error.message);
   }
-  return (count ?? 0) > 0;
-}
+  const hasAny = (count ?? 0) > 0;
+  if (hasAny) {
+    globalForProfiles.__cloudHasProfilesUntil = Date.now() + 15_000;
+  }
+  return hasAny;
+});

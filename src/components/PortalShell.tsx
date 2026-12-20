@@ -36,6 +36,11 @@ import {
   MAIN_ADMIN_APPROVAL_EVENT,
   type MainAdminApprovalRequestDetail,
 } from "@/lib/client/admin-approval";
+import {
+  clearFastCache,
+  invalidateFastCache,
+  setFastCacheUserScope,
+} from "@/lib/client/fast-cache";
 import { DEFAULT_TIMEZONE } from "@/lib/domain/time";
 import { useRealtimeSync, type RealtimeStatus } from "@/lib/client/use-realtime";
 import { useIslandPosition } from "@/lib/client/use-island-position";
@@ -295,10 +300,32 @@ export function PortalShell({
     allowedPanels.includes(t.id)
   );
 
+  // Set user cache scope synchronously on client before child useEffects fire
+  if (typeof window !== "undefined") {
+    setFastCacheUserScope(user.id);
+  }
+
+  // Prefetch allowed routes cleanly on idle
+  useEffect(() => {
+    setFastCacheUserScope(user.id);
+    const tid = setTimeout(() => {
+      for (const tab of tabs) {
+        router.prefetch(tab.href);
+      }
+      if (user.role === "admin") {
+        router.prefetch("/admin/staff");
+        router.prefetch("/admin/audit");
+        router.prefetch("/admin/settings");
+      }
+    }, 120);
+    return () => clearTimeout(tid);
+  }, [user.id, user.role, tabs, router]);
+
   const { status, retryConnection } = useRealtimeSync({
     enabled: true,
     topics: ["transactions", "accounts", "daily_fx", "payouts", "transfers", "disputes", "entities"],
     onRefresh: (topic) => {
+      invalidateFastCache();
       void loadNotifications();
       window.dispatchEvent(new CustomEvent("portal:realtime-sync", { detail: { topic } }));
     },
@@ -306,9 +333,11 @@ export function PortalShell({
 
   const handleSignOut = async () => {
     setSigningOut(true);
+    clearFastCache();
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } finally {
+      clearFastCache();
       router.push("/login");
       router.refresh();
     }

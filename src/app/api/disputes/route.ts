@@ -2,8 +2,9 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { normalizeUtr } from "@/lib/domain/utr";
 import { requirePanelUser } from "@/lib/server/auth";
-import { callRpc, queryCurrencies } from "@/lib/server/db";
+import { callRpc } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
+import { fetchDisputesPageData } from "@/lib/server/portal-loaders";
 import { execServiceQuery } from "@/lib/server/local-pg";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
 import { createSupabaseAdminClient } from "@/lib/server/supabase";
@@ -96,23 +97,14 @@ export async function GET(req: NextRequest) {
     const includeArchived =
       actor.role === "admin" && searchParams.get("includeArchived") === "1";
 
-    const [data, currencies] = await Promise.all([
-      callRpc<Record<string, unknown>>(actor, "get_disputes_and_ratios", {
-        p_date_from: dateFrom,
-        p_date_to: dateTo,
-        p_dispute_type: disputeType,
-        p_status: status,
-        p_actor_id: actor.id,
-        p_include_archived: includeArchived,
-      }),
-      queryCurrencies(actor),
-    ]);
-
-    return jsonNoStore({
-      ...data,
-      currencies: currencies.map((c) => ({ code: c.code, decimal_scale: c.decimal_scale })),
-      role: actor.role,
+    const payload = await fetchDisputesPageData(actor, {
+      dateFrom,
+      dateTo,
+      disputeType,
+      status,
+      includeArchived,
     });
+    return jsonNoStore(payload);
   } catch (err) {
     return handleApiError(err);
   }

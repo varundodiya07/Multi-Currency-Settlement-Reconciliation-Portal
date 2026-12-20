@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { adminFetch } from "@/lib/client/admin-approval";
+import { readFastCache, writeFastCache } from "@/lib/client/fast-cache";
 import {
   Archive,
   ArrowUpRight,
@@ -36,6 +37,7 @@ import type {
 } from "@/lib/types";
 import { DocumentViewerModal } from "@/components/DocumentViewerModal";
 import { FxHistorySparkChart } from "@/components/FintechCharts";
+import { BankSkeleton } from "@/components/Skeletons";
 import { EmptyState, ErrorBanner, LoadingPanel } from "@/components/StateViews";
 import { StatusBadge } from "@/components/StatusBadge";
 
@@ -153,12 +155,18 @@ const ACCOUNT_CATEGORY_LABELS: Record<
   other: "Other",
 };
 
-export function BankClient({ role }: { role: UserRole }) {
+export function BankClient({
+  role,
+  initialData = null,
+}: {
+  role: UserRole;
+  initialData?: BankOverviewPayload | null;
+}) {
   const isAdmin = role === "admin";
   const [subTab, setSubTab] = useState<"accounts" | "transfers" | "entities" | "fx">("accounts");
   const [commissionTab, setCommissionTab] = useState<"merchant" | "trader">("merchant");
-  const [data, setData] = useState<BankOverviewPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<BankOverviewPayload | null>(initialData);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
 
   // FX Filter
@@ -275,7 +283,7 @@ export function BankClient({ role }: { role: UserRole }) {
   const [ledgerBusy, setLedgerBusy] = useState(false);
 
   // Daily FX Form & Preview
-  const [fxDate, setFxDate] = useState("");
+  const [fxDate, setFxDate] = useState(initialData?.business_today ?? "");
   const [fxCurrency, setFxCurrency] = useState("INR");
   const [fxRate, setFxRate] = useState("");
   const [fxReason, setFxReason] = useState("");
@@ -289,8 +297,19 @@ export function BankClient({ role }: { role: UserRole }) {
   const [fxError, setFxError] = useState<string | null>(null);
   const [fxSuccess, setFxSuccess] = useState<string | null>(null);
 
+  const skipInitialBankFetchRef = useRef(Boolean(initialData));
+  const latestBankRef = useRef(data);
+  latestBankRef.current = data;
+
   const loadOverview = useCallback(async () => {
     setError(null);
+    const cacheKey = `bank:${fxFilterCurrency}:${fxFilterFrom}:${fxFilterTo}:${isAdmin && showArchivedTransfers ? "1" : "0"}`;
+    const cached = readFastCache<BankOverviewPayload>(cacheKey);
+    if (cached && !latestBankRef.current) {
+      setData(cached);
+      setFxDate((prev) => prev || cached.business_today);
+      setLoading(false);
+    }
     try {
       const qs = new URLSearchParams();
       if (fxFilterCurrency) qs.set("fxCurrency", fxFilterCurrency);
@@ -302,6 +321,7 @@ export function BankClient({ role }: { role: UserRole }) {
       if (!res.ok) throw new Error(json.error || "Failed to load Bank overview");
       setData(json);
       setFxDate((prev) => prev || json.business_today);
+      writeFastCache(cacheKey, json);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load Bank workspace");
     } finally {
@@ -310,8 +330,24 @@ export function BankClient({ role }: { role: UserRole }) {
   }, [fxFilterCurrency, fxFilterFrom, fxFilterTo, isAdmin, showArchivedTransfers]);
 
   useEffect(() => {
+    if (initialData) {
+      writeFastCache("bank::::0", initialData);
+    }
+  }, [initialData]);
+
+  useEffect(() => {
+    if (
+      skipInitialBankFetchRef.current &&
+      !fxFilterCurrency &&
+      !fxFilterFrom &&
+      !fxFilterTo &&
+      !showArchivedTransfers
+    ) {
+      skipInitialBankFetchRef.current = false;
+      return;
+    }
     void loadOverview();
-  }, [loadOverview]);
+  }, [loadOverview, fxFilterCurrency, fxFilterFrom, fxFilterTo, showArchivedTransfers]);
 
   // Sync Dynamic Island ?tab=... and hash anchor navigation on /bank
   useEffect(() => {
@@ -1106,7 +1142,7 @@ export function BankClient({ role }: { role: UserRole }) {
     }
   };
 
-  if (loading && !data) return <LoadingPanel label="Loading Bank & FX workspace..." />;
+  if (loading && !data) return <BankSkeleton />;
   if (error && !data) return <ErrorBanner message={error} onRetry={loadOverview} />;
   if (!data) return null;
 

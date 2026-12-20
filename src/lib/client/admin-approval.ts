@@ -1,5 +1,7 @@
 "use client";
 
+import { invalidateFastCache } from "./fast-cache";
+
 export interface MainAdminApprovalRequestDetail {
   message: string;
   resolve: (code: string | null) => void;
@@ -27,8 +29,10 @@ export async function adminFetch(
   input: RequestInfo | URL,
   init: RequestInit = {}
 ): Promise<Response> {
+  const isMutation = Boolean(init.method && init.method.toUpperCase() !== "GET");
   const firstRes = await fetch(input, init);
   if (firstRes.status !== 403) {
+    if (isMutation && firstRes.ok) invalidateFastCache();
     return firstRes;
   }
 
@@ -56,5 +60,7 @@ export async function adminFetch(
 
   const nextHeaders = new Headers(init.headers);
   nextHeaders.set("x-main-admin-totp", code);
-  return fetch(input, { ...init, headers: nextHeaders });
+  const retryRes = await fetch(input, { ...init, headers: nextHeaders });
+  if (isMutation && retryRes.ok) invalidateFastCache();
+  return retryRes;
 }

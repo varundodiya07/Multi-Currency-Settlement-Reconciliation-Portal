@@ -1,3 +1,4 @@
+import { cache } from "react";
 import type { SessionUser } from "@/lib/types";
 import { isLocalDevDbMode } from "./runtime";
 import { execServiceQuery, queryWithActor } from "./local-pg";
@@ -75,7 +76,7 @@ export async function callTableRpc<T extends Record<string, unknown>>(
   return (data ?? []) as T[];
 }
 
-export async function queryCurrencies(user: SessionUser) {
+const queryCurrenciesCached = cache(async (userId: string, email: string) => {
   if (isLocalDevDbMode()) {
     const res = await queryWithActor<{
       code: string;
@@ -86,7 +87,7 @@ export async function queryCurrencies(user: SessionUser) {
       is_settlement_base: boolean;
       sort_order: number;
     }>(
-      { pgRole: "authenticated", userId: user.id, email: user.email },
+      { pgRole: "authenticated", userId, email },
       `SELECT code, name, symbol, decimal_scale, is_active, is_settlement_base, sort_order
        FROM public.currencies ORDER BY sort_order, code`
     );
@@ -100,6 +101,10 @@ export async function queryCurrencies(user: SessionUser) {
     .order("sort_order", { ascending: true });
   if (error) throw new Error(error.message);
   return data ?? [];
+});
+
+export async function queryCurrencies(user: SessionUser) {
+  return queryCurrenciesCached(user.id, user.email);
 }
 
 export async function queryOperationalEntities(user: SessionUser) {
@@ -402,7 +407,7 @@ export async function writeSystemAudit(
   });
 }
 
-export async function getAppSettings(user: SessionUser) {
+const getAppSettingsCached = cache(async (userId: string, email: string) => {
   if (isLocalDevDbMode()) {
     const res = await queryWithActor<{
       business_timezone: string;
@@ -410,7 +415,7 @@ export async function getAppSettings(user: SessionUser) {
       utr_uniqueness_scope: string;
       default_signed_url_ttl_seconds: number;
     }>(
-      { pgRole: "authenticated", userId: user.id, email: user.email },
+      { pgRole: "authenticated", userId, email },
       `SELECT business_timezone, rounding_mode, utr_uniqueness_scope, default_signed_url_ttl_seconds
        FROM public.app_settings WHERE id = 1`
     );
@@ -425,4 +430,8 @@ export async function getAppSettings(user: SessionUser) {
     .single();
   if (error) throw new Error(error.message);
   return data;
+});
+
+export async function getAppSettings(user: SessionUser) {
+  return getAppSettingsCached(user.id, user.email);
 }

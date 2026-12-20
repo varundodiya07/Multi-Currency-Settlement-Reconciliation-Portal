@@ -740,12 +740,56 @@ html.dark .liquid-glass-header {
   }
 }
 
+/* Skeleton Shimmer Animation (Hardware-accelerated, Light Glass + AMOLED Dark) */
+@keyframes skeleton-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.skeleton-block {
+  position: relative;
+  overflow: hidden;
+  background-color: rgba(203, 213, 225, 0.55);
+}
+
+.skeleton-block::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.65) 50%,
+    transparent 100%
+  );
+  animation: skeleton-sweep 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+html.dark .skeleton-block {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+html.dark .skeleton-block::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(45, 212, 191, 0.14) 50%,
+    transparent 100%
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
   .liquid-glass-island,
   .liquid-glass-header,
   .liquid-glass-sidebar,
   .liquid-glass-sheen,
   .island-panel-animate,
+  .skeleton-block::after,
   .portal-glass-surface :is(button, a, tbody tr) {
     transition-duration: 0.01ms !important;
     animation: none !important;

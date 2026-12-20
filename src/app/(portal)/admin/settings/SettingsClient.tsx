@@ -28,8 +28,10 @@ import {
   todayBusinessDate,
 } from "@/lib/domain/time";
 import { adminFetch } from "@/lib/client/admin-approval";
+import { readFastCache, writeFastCache } from "@/lib/client/fast-cache";
 import { PersonalTwoFactorCard } from "@/components/auth/PersonalTwoFactorCard";
 import { TotpQrCard } from "@/components/auth/TotpQrCard";
+import { AdminTableSkeleton } from "@/components/Skeletons";
 
 const EXPORT_MODULES = [
   { key: "transactions", label: "Transactions Ledger (UTR, Fees, Profit)" },
@@ -49,7 +51,7 @@ const EXPORT_MODULES = [
 
 type ExportModuleKey = (typeof EXPORT_MODULES)[number]["key"];
 import type { CurrencyConfig } from "@/lib/types";
-import { ErrorBanner, LoadingPanel } from "@/components/StateViews";
+import { ErrorBanner } from "@/components/StateViews";
 import { StatusBadge } from "@/components/StatusBadge";
 
 interface DiagnosticsData {
@@ -241,6 +243,13 @@ export function SettingsClient({ isMainAdmin }: { isMainAdmin: boolean }) {
 
   const load = useCallback(async () => {
     setError(null);
+    const cached = readFastCache<SettingsData>("admin:settings");
+    if (cached) {
+      setData(cached);
+      setTz(cached.settings.business_timezone);
+      setTtl(String(cached.settings.default_signed_url_ttl_seconds));
+      setLoading(false);
+    }
     try {
       const res = await fetch("/api/admin/settings", { cache: "no-store" });
       const json = (await res.json()) as SettingsData & { error?: string };
@@ -248,6 +257,7 @@ export function SettingsClient({ isMainAdmin }: { isMainAdmin: boolean }) {
       setData(json);
       setTz(json.settings.business_timezone);
       setTtl(String(json.settings.default_signed_url_ttl_seconds));
+      writeFastCache("admin:settings", json);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load settings");
     } finally {
@@ -860,7 +870,7 @@ export function SettingsClient({ isMainAdmin }: { isMainAdmin: boolean }) {
     }
   };
 
-  if (loading && !data) return <LoadingPanel label="Loading configuration..." />;
+  if (loading && !data) return <AdminTableSkeleton />;
   if (error && !data) return <ErrorBanner message={error} onRetry={load} />;
   if (!data) return null;
 

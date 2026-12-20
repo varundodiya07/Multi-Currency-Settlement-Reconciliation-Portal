@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Archive,
   CalendarClock,
@@ -12,10 +12,12 @@ import {
   Trash2,
 } from "lucide-react";
 import { adminFetch } from "@/lib/client/admin-approval";
+import { readFastCache, writeFastCache } from "@/lib/client/fast-cache";
 import { formatFxRate, formatMoney } from "@/lib/domain/decimal";
 import { formatDisplayDateTime } from "@/lib/domain/time";
 import type { CurrencyConfig, EntityAdmin } from "@/lib/types";
-import { EmptyState, ErrorBanner, LoadingPanel } from "@/components/StateViews";
+import { ProfitSkeleton } from "@/components/Skeletons";
+import { EmptyState, ErrorBanner } from "@/components/StateViews";
 import { StatusBadge } from "@/components/StatusBadge";
 
 interface ProfitRow {
@@ -70,7 +72,11 @@ interface ProfitReportPayload {
 
 type GroupingMode = "transactions" | "daily" | "monthly" | "currency" | "merchant" | "trader";
 
-export function ProfitClient() {
+export function ProfitClient({
+  initialData = null,
+}: {
+  initialData?: ProfitReportPayload | null;
+}) {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [currency, setCurrency] = useState("");
@@ -78,12 +84,13 @@ export function ProfitClient() {
   const [traderId, setTraderId] = useState("");
   const [groupMode, setGroupMode] = useState<GroupingMode>("transactions");
 
-  const [data, setData] = useState<ProfitReportPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<ProfitReportPayload | null>(initialData);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState<"csv" | "xlsx" | "pdf" | null>(null);
   const [page, setPage] = useState(1);
   const pageSize = 25;
+  const skipInitialProfitFetchRef = useRef(Boolean(initialData));
 
   const buildQuery = useCallback(() => {
     const qs = new URLSearchParams();
@@ -95,14 +102,24 @@ export function ProfitClient() {
     return qs.toString();
   }, [dateFrom, dateTo, currency, merchantId, traderId]);
 
+  const latestProfitRef = useRef(data);
+  latestProfitRef.current = data;
+
   const loadReport = useCallback(async () => {
     setError(null);
+    const qs = buildQuery();
+    const cacheKey = `profit:${qs}`;
+    const cached = readFastCache<ProfitReportPayload>(cacheKey);
+    if (cached && !latestProfitRef.current) {
+      setData(cached);
+      setLoading(false);
+    }
     try {
-      const qs = buildQuery();
       const res = await fetch(`/api/profit?${qs}`, { cache: "no-store" });
       const json = (await res.json()) as ProfitReportPayload & { error?: string };
       if (!res.ok) throw new Error(json.error || "Failed to load profit report");
       setData(json);
+      writeFastCache(cacheKey, json);
       setPage(1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load profit report");
@@ -112,8 +129,25 @@ export function ProfitClient() {
   }, [buildQuery]);
 
   useEffect(() => {
+    if (initialData) {
+      writeFastCache("profit:", initialData);
+    }
+  }, [initialData]);
+
+  useEffect(() => {
+    if (
+      skipInitialProfitFetchRef.current &&
+      !dateFrom &&
+      !dateTo &&
+      !currency &&
+      !merchantId &&
+      !traderId
+    ) {
+      skipInitialProfitFetchRef.current = false;
+      return;
+    }
     void loadReport();
-  }, [loadReport]);
+  }, [loadReport, dateFrom, dateTo, currency, merchantId, traderId]);
 
   useEffect(() => {
     const handler = () => {
@@ -286,7 +320,7 @@ export function ProfitClient() {
     }
   };
 
-  if (loading && !data) return <LoadingPanel label="Loading Profit analytics..." />;
+  if (loading && !data) return <ProfitSkeleton />;
   if (error && !data) return <ErrorBanner message={error} onRetry={loadReport} />;
   if (!data) return null;
 

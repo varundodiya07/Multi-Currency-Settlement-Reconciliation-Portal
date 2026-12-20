@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { adminFetch } from "@/lib/client/admin-approval";
+import { readFastCache, writeFastCache } from "@/lib/client/fast-cache";
 import {
   calculateTransactionMetrics,
   formatFxRate,
@@ -44,6 +45,7 @@ import type {
   UserRole,
 } from "@/lib/types";
 import { DocumentViewerModal } from "@/components/DocumentViewerModal";
+import { DataEntrySkeleton } from "@/components/Skeletons";
 import { EmptyState, ErrorBanner, LoadingPanel } from "@/components/StateViews";
 import { StatusBadge } from "@/components/StatusBadge";
 
@@ -124,7 +126,15 @@ interface AdminTxDetailsPayload {
 
 type LedgerRow = StaffTransactionRow | AdminTransactionRow;
 
-export function DataEntryClient({ role }: { role: UserRole }) {
+export function DataEntryClient({
+  role,
+  initialBoot = null,
+  initialLedger = null,
+}: {
+  role: UserRole;
+  initialBoot?: BootstrapPayload | null;
+  initialLedger?: { rows?: LedgerRow[]; total_count?: number } | null;
+}) {
   const isAdmin = role === "admin";
 
   const [entryWorkspace, setEntryWorkspace] = useState<"entry" | "commissions">("entry");
@@ -142,7 +152,7 @@ export function DataEntryClient({ role }: { role: UserRole }) {
   const [commSaving, setCommSaving] = useState(false);
   const [commError, setCommError] = useState<string | null>(null);
 
-  const [boot, setBoot] = useState<BootstrapPayload | null>(null);
+  const [boot, setBoot] = useState<BootstrapPayload | null>(initialBoot);
   const [bootError, setBootError] = useState<string | null>(null);
 
   // Form fields
@@ -198,8 +208,8 @@ export function DataEntryClient({ role }: { role: UserRole }) {
   const [idempKey, setIdempKey] = useState(() => crypto.randomUUID());
 
   // Searchable Ledger state
-  const [rows, setRows] = useState<LedgerRow[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
+  const [rows, setRows] = useState<LedgerRow[]>(initialLedger?.rows ?? []);
+  const [totalCount, setTotalCount] = useState(initialLedger?.total_count ?? 0);
   const [page, setPage] = useState(1);
   const [searchQ, setSearchQ] = useState("");
   const [filterCurrency, setFilterCurrency] = useState("");
@@ -207,7 +217,7 @@ export function DataEntryClient({ role }: { role: UserRole }) {
   const [filterTag, setFilterTag] = useState("");
   const [filterFrom, setFilterFrom] = useState("");
   const [filterTo, setFilterTo] = useState("");
-  const [ledgerLoading, setLedgerLoading] = useState(true);
+  const [ledgerLoading, setLedgerLoading] = useState(!initialLedger);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
 
   // Modals: Void, Mark Chargeback, Detail, Viewer
@@ -297,14 +307,25 @@ export function DataEntryClient({ role }: { role: UserRole }) {
 
   const stickyRef = useRef({ keepStickyBank, accountId, currencyCode });
   stickyRef.current = { keepStickyBank, accountId, currencyCode };
+  const latestBootRef = useRef(boot);
+  latestBootRef.current = boot;
+  const latestRowsCountRef = useRef(rows.length);
+  latestRowsCountRef.current = rows.length;
+  const skipInitialBootRef = useRef(Boolean(initialBoot));
+  const skipInitialLedgerRef = useRef(Boolean(initialLedger));
 
   const loadBootstrap = useCallback(async () => {
     setBootError(null);
+    const cached = readFastCache<BootstrapPayload>("data-entry:boot");
+    if (cached && !latestBootRef.current) {
+      setBoot(cached);
+    }
     try {
       const res = await fetch("/api/data-entry/bootstrap", { cache: "no-store" });
       const json = (await res.json()) as BootstrapPayload & { error?: string };
       if (!res.ok) throw new Error(json.error || "Failed to load form metadata");
       setBoot(json);
+      writeFastCache("data-entry:boot", json);
     } catch (err) {
       setBootError(err instanceof Error ? err.message : "Failed to load setup");
     }
@@ -312,16 +333,24 @@ export function DataEntryClient({ role }: { role: UserRole }) {
 
   const loadLedger = useCallback(async () => {
     setLedgerError(null);
-    try {
-      const qs = new URLSearchParams({ page: String(page), pageSize: "15" });
-      if (searchQ.trim()) qs.set("q", searchQ.trim());
-      if (filterCurrency) qs.set("currency", filterCurrency);
-      if (filterStatus) qs.set("status", filterStatus);
-      if (filterTag) qs.set("reconciliationTag", filterTag);
-      if (filterFrom) qs.set("dateFrom", filterFrom);
-      if (filterTo) qs.set("dateTo", filterTo);
-      if (isAdmin && showRemovedTx) qs.set("includeArchived", "1");
+    const qs = new URLSearchParams({ page: String(page), pageSize: "15" });
+    if (searchQ.trim()) qs.set("q", searchQ.trim());
+    if (filterCurrency) qs.set("currency", filterCurrency);
+    if (filterStatus) qs.set("status", filterStatus);
+    if (filterTag) qs.set("reconciliationTag", filterTag);
+    if (filterFrom) qs.set("dateFrom", filterFrom);
+    if (filterTo) qs.set("dateTo", filterTo);
+    if (isAdmin && showRemovedTx) qs.set("includeArchived", "1");
 
+    const cacheKey = `data-entry:ledger:${qs.toString()}`;
+    const cached = readFastCache<{ rows: LedgerRow[]; total_count: number }>(cacheKey);
+    if (cached && latestRowsCountRef.current === 0) {
+      setRows(cached.rows ?? []);
+      setTotalCount(cached.total_count ?? 0);
+      setLedgerLoading(false);
+    }
+
+    try {
       const res = await fetch(`/api/transactions?${qs.toString()}`, { cache: "no-store" });
       const json = (await res.json()) as {
         rows?: LedgerRow[];
@@ -329,8 +358,11 @@ export function DataEntryClient({ role }: { role: UserRole }) {
         error?: string;
       };
       if (!res.ok) throw new Error(json.error || "Failed to load ledger");
-      setRows(json.rows ?? []);
-      setTotalCount(json.total_count ?? 0);
+      const nextRows = json.rows ?? [];
+      const nextTotal = json.total_count ?? 0;
+      setRows(nextRows);
+      setTotalCount(nextTotal);
+      writeFastCache(cacheKey, { rows: nextRows, total_count: nextTotal });
     } catch (err) {
       setLedgerError(err instanceof Error ? err.message : "Failed to load ledger");
     } finally {
@@ -339,6 +371,20 @@ export function DataEntryClient({ role }: { role: UserRole }) {
   }, [page, searchQ, filterCurrency, filterStatus, filterTag, filterFrom, filterTo, isAdmin, showRemovedTx]);
 
   useEffect(() => {
+    if (initialBoot) writeFastCache("data-entry:boot", initialBoot);
+    if (initialLedger) {
+      writeFastCache("data-entry:ledger:page=1&pageSize=15", {
+        rows: initialLedger.rows ?? [],
+        total_count: initialLedger.total_count ?? 0,
+      });
+    }
+  }, [initialBoot, initialLedger]);
+
+  useEffect(() => {
+    if (skipInitialBootRef.current) {
+      skipInitialBootRef.current = false;
+      return;
+    }
     void loadBootstrap();
   }, [loadBootstrap]);
 
@@ -379,9 +425,34 @@ export function DataEntryClient({ role }: { role: UserRole }) {
   }, []);
 
   useEffect(() => {
-    void loadLedger();
     void loadAnomalies();
-  }, [loadLedger, loadAnomalies]);
+    if (
+      skipInitialLedgerRef.current &&
+      page === 1 &&
+      !searchQ.trim() &&
+      !filterCurrency &&
+      !filterStatus &&
+      !filterTag &&
+      !filterFrom &&
+      !filterTo &&
+      !showRemovedTx
+    ) {
+      skipInitialLedgerRef.current = false;
+      return;
+    }
+    void loadLedger();
+  }, [
+    loadLedger,
+    loadAnomalies,
+    page,
+    searchQ,
+    filterCurrency,
+    filterStatus,
+    filterTag,
+    filterFrom,
+    filterTo,
+    showRemovedTx,
+  ]);
 
   useEffect(() => {
     const handler = () => {
@@ -1091,7 +1162,7 @@ export function DataEntryClient({ role }: { role: UserRole }) {
   };
 
   if (bootError) return <ErrorBanner message={bootError} onRetry={loadBootstrap} />;
-  if (!boot) return <LoadingPanel label="Loading Data Entry form..." />;
+  if (!boot) return <DataEntrySkeleton />;
 
   const missingFxBlocked =
     currencyCode !== "USDT" &&

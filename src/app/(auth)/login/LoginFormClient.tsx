@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react";
 import { AuthBackdropShell } from "@/components/auth/AuthBackdropShell";
 import { TotpQrCard } from "@/components/auth/TotpQrCard";
+import { clearFastCache } from "@/lib/client/fast-cache";
 
 const REMEMBER_EMAIL_KEY = "settlement_remembered_email";
 
@@ -104,6 +105,7 @@ export function LoginFormClient({ initialError }: { initialError?: string }) {
       if (!res.ok) {
         throw new Error(data.error || "Sign in failed");
       }
+      clearFastCache();
       persistRememberPreference(email, rememberMe);
       router.push(data.redirectTo || "/data-entry");
       router.refresh();

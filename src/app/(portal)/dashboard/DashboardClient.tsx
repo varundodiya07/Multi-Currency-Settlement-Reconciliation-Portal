@@ -20,11 +20,13 @@ import {
 } from "lucide-react";
 import Decimal from "decimal.js";
 import { adminFetch } from "@/lib/client/admin-approval";
+import { readFastCache, writeFastCache } from "@/lib/client/fast-cache";
 import { formatMoney, formatFxRate } from "@/lib/domain/decimal";
 import { formatDisplayDateTime, localDateTimeInputValue } from "@/lib/domain/time";
 import { formatWhatsAppSettlementSummary } from "@/lib/domain/whatsapp";
 import type { AccountView } from "@/lib/types";
 import { CurrencyAnalyticsChart } from "@/components/FintechCharts";
+import { DashboardSkeleton } from "@/components/Skeletons";
 import { EmptyState, ErrorBanner, LoadingPanel } from "@/components/StateViews";
 import { StatusBadge } from "@/components/StatusBadge";
 
@@ -186,11 +188,15 @@ interface DrilldownData {
   }>;
 }
 
-export function DashboardClient() {
+export function DashboardClient({
+  initialData = null,
+}: {
+  initialData?: DashboardPayload | null;
+}) {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [data, setData] = useState<DashboardPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<DashboardPayload | null>(initialData);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [ledgerTab, setLedgerTab] = useState<"merchant" | "trader">("merchant");
@@ -317,8 +323,16 @@ export function DashboardClient() {
     }
   }, [payoutPage, payoutSearch, dateFrom, dateTo, showRemovedPayouts]);
 
+  const skipInitialDashboardFetchRef = useRef(Boolean(initialData));
+
   const loadDashboard = useCallback(async () => {
     setError(null);
+    const cacheKey = `dashboard:${dateFrom}:${dateTo}`;
+    const cached = readFastCache<DashboardPayload>(cacheKey);
+    if (cached && !latestDataRef.current) {
+      setData(cached);
+      setLoading(false);
+    }
     try {
       const qs = new URLSearchParams();
       if (dateFrom) qs.set("dateFrom", dateFrom);
@@ -327,6 +341,7 @@ export function DashboardClient() {
       const json = (await res.json()) as DashboardPayload & { error?: string };
       if (!res.ok) throw new Error(json.error || "Failed to load dashboard");
       setData(json);
+      writeFastCache(cacheKey, json);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load dashboard");
     } finally {
@@ -335,8 +350,18 @@ export function DashboardClient() {
   }, [dateFrom, dateTo]);
 
   useEffect(() => {
+    if (initialData) {
+      writeFastCache("dashboard::", initialData);
+    }
+  }, [initialData]);
+
+  useEffect(() => {
+    if (skipInitialDashboardFetchRef.current && !dateFrom && !dateTo) {
+      skipInitialDashboardFetchRef.current = false;
+      return;
+    }
     void loadDashboard();
-  }, [loadDashboard]);
+  }, [loadDashboard, dateFrom, dateTo]);
 
   useEffect(() => {
     void loadPayoutHistory();
@@ -600,7 +625,7 @@ export function DashboardClient() {
     }
   };
 
-  if (loading && !data) return <LoadingPanel label="Loading Dashboard metrics..." />;
+  if (loading && !data) return <DashboardSkeleton />;
   if (error && !data) return <ErrorBanner message={error} onRetry={loadDashboard} />;
   if (!data) return null;
 

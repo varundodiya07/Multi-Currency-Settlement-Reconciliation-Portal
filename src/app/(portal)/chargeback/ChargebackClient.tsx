@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -17,11 +17,13 @@ import {
   X,
 } from "lucide-react";
 import { adminFetch } from "@/lib/client/admin-approval";
+import { readFastCache, writeFastCache } from "@/lib/client/fast-cache";
 import { INITIAL_CURRENCY_SCALES, formatMoney } from "@/lib/domain/decimal";
 import { formatDisplayDateTime } from "@/lib/domain/time";
 import { prepareUploadFile } from "@/lib/client/image-compress";
 import type { DisputeRow, RiskRatioRow, UserRole } from "@/lib/types";
 import { DocumentViewerModal } from "@/components/DocumentViewerModal";
+import { ChargebackSkeleton } from "@/components/Skeletons";
 import { EmptyState, ErrorBanner, LoadingPanel } from "@/components/StateViews";
 import { StatusBadge } from "@/components/StatusBadge";
 
@@ -54,11 +56,17 @@ interface DisputesPayload {
   role: UserRole;
 }
 
-export function ChargebackClient({ role }: { role: UserRole }) {
+export function ChargebackClient({
+  role,
+  initialData = null,
+}: {
+  role: UserRole;
+  initialData?: DisputesPayload | null;
+}) {
   const isAdmin = role === "admin";
 
-  const [data, setData] = useState<DisputesPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<DisputesPayload | null>(initialData);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
 
   const [filterType, setFilterType] = useState("");
@@ -96,8 +104,18 @@ export function ChargebackClient({ role }: { role: UserRole }) {
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const latestCbRef = useRef(data);
+  latestCbRef.current = data;
+  const skipInitialCbFetchRef = useRef(Boolean(initialData));
+
   const loadDisputes = useCallback(async () => {
     setError(null);
+    const cacheKey = `disputes:${filterType}:${filterStatus}:${cohortFrom}:${cohortTo}:${isAdmin && showArchivedDisputes ? "1" : "0"}`;
+    const cached = readFastCache<DisputesPayload>(cacheKey);
+    if (cached && !latestCbRef.current) {
+      setData(cached);
+      setLoading(false);
+    }
     try {
       const qs = new URLSearchParams();
       if (filterType) qs.set("disputeType", filterType);
@@ -109,6 +127,7 @@ export function ChargebackClient({ role }: { role: UserRole }) {
       const json = (await res.json()) as DisputesPayload & { error?: string };
       if (!res.ok) throw new Error(json.error || "Failed to load disputes");
       setData(json);
+      writeFastCache(cacheKey, json);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load disputes");
     } finally {
@@ -117,8 +136,25 @@ export function ChargebackClient({ role }: { role: UserRole }) {
   }, [filterType, filterStatus, cohortFrom, cohortTo, isAdmin, showArchivedDisputes]);
 
   useEffect(() => {
+    if (initialData) {
+      writeFastCache("disputes:::::0", initialData);
+    }
+  }, [initialData]);
+
+  useEffect(() => {
+    if (
+      skipInitialCbFetchRef.current &&
+      !filterType &&
+      !filterStatus &&
+      !cohortFrom &&
+      !cohortTo &&
+      !showArchivedDisputes
+    ) {
+      skipInitialCbFetchRef.current = false;
+      return;
+    }
     void loadDisputes();
-  }, [loadDisputes]);
+  }, [loadDisputes, filterType, filterStatus, cohortFrom, cohortTo, showArchivedDisputes]);
 
   useEffect(() => {
     const handler = () => {
@@ -365,7 +401,7 @@ export function ChargebackClient({ role }: { role: UserRole }) {
     }
   };
 
-  if (loading && !data) return <LoadingPanel label="Loading Chargeback & Risk console..." />;
+  if (loading && !data) return <ChargebackSkeleton />;
   if (error && !data) return <ErrorBanner message={error} onRetry={loadDisputes} />;
   if (!data) return null;
 

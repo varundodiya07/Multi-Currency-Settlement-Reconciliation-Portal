@@ -2,9 +2,11 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { Download, Eye, Users, X } from "lucide-react";
+import { readFastCache, writeFastCache } from "@/lib/client/fast-cache";
 import { formatDisplayDateTime } from "@/lib/domain/time";
 import type { AuditEventRow } from "@/lib/types";
-import { EmptyState, ErrorBanner, LoadingPanel } from "@/components/StateViews";
+import { AdminTableSkeleton } from "@/components/Skeletons";
+import { EmptyState, ErrorBanner } from "@/components/StateViews";
 
 export function AuditLogClient() {
   const [rows, setRows] = useState<AuditEventRow[]>([]);
@@ -31,16 +33,32 @@ export function AuditLogClient() {
   >([]);
 
   const loadAudit = useCallback(async () => {
-    setLoading(true);
     setError(null);
-    try {
-      const qs = new URLSearchParams({ page: String(page), pageSize: "30" });
-      if (action) qs.set("action", action);
-      if (recordType) qs.set("recordType", recordType);
-      if (actorEmail) qs.set("actorEmail", actorEmail);
-      if (dateFrom) qs.set("dateFrom", dateFrom);
-      if (dateTo) qs.set("dateTo", dateTo);
+    const qs = new URLSearchParams({ page: String(page), pageSize: "30" });
+    if (action) qs.set("action", action);
+    if (recordType) qs.set("recordType", recordType);
+    if (actorEmail) qs.set("actorEmail", actorEmail);
+    if (dateFrom) qs.set("dateFrom", dateFrom);
+    if (dateTo) qs.set("dateTo", dateTo);
 
+    const cacheKey = `admin:audit:${qs.toString()}`;
+    const cached = readFastCache<{
+      rows: AuditEventRow[];
+      total_count: number;
+      user_activity: typeof userActivity;
+      business_timezone?: string;
+    }>(cacheKey);
+    if (cached) {
+      setRows(cached.rows ?? []);
+      setTotal(cached.total_count ?? 0);
+      setUserActivity(cached.user_activity ?? []);
+      if (cached.business_timezone) setTimezoneLabel(cached.business_timezone);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
+    try {
       const res = await fetch(`/api/admin/audit?${qs.toString()}`, { cache: "no-store" });
       const json = (await res.json()) as {
         rows?: AuditEventRow[];
@@ -54,6 +72,12 @@ export function AuditLogClient() {
       setTotal(json.total_count ?? 0);
       setUserActivity(json.user_activity ?? []);
       if (json.business_timezone) setTimezoneLabel(json.business_timezone);
+      writeFastCache(cacheKey, {
+        rows: json.rows ?? [],
+        total_count: json.total_count ?? 0,
+        user_activity: json.user_activity ?? [],
+        business_timezone: json.business_timezone,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load audit log");
     } finally {
@@ -217,7 +241,7 @@ export function AuditLogClient() {
       {error ? <ErrorBanner message={error} onRetry={loadAudit} /> : null}
 
       {loading ? (
-        <LoadingPanel label="Loading audit trail..." />
+        <AdminTableSkeleton />
       ) : rows.length === 0 ? (
         <EmptyState title="No Matching Audit Events" description="Adjust filters to see events." />
       ) : (

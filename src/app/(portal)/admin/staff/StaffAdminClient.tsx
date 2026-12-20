@@ -21,6 +21,7 @@ import {
   Clock,
 } from "lucide-react";
 import { adminFetch } from "@/lib/client/admin-approval";
+import { readFastCache, writeFastCache } from "@/lib/client/fast-cache";
 import {
   DEFAULT_TIER_PANELS,
   DEFAULT_TIER_PERMISSIONS,
@@ -38,6 +39,7 @@ import {
   UserDetailsHierarchyPanel,
   type UserHierarchyDetailsPayload,
 } from "@/components/auth/UserDetailsHierarchyPanel";
+import { AdminTableSkeleton } from "@/components/Skeletons";
 import { ErrorBanner, LoadingPanel } from "@/components/StateViews";
 import { StatusBadge } from "@/components/StatusBadge";
 
@@ -220,6 +222,25 @@ export function StaffAdminClient({
 
   const loadUsers = useCallback(async () => {
     setError(null);
+    const cached = readFastCache<{
+      users: StaffUserRow[];
+      mainAdminTotpEnabled: boolean;
+      actorCapabilities?: ActorCapabilities;
+    }>("admin:staff");
+    if (cached) {
+      setUsers(cached.users ?? []);
+      setMainAdminTotpEnabled(Boolean(cached.mainAdminTotpEnabled));
+      if (cached.actorCapabilities) {
+        setActorCaps({
+          ...cached.actorCapabilities,
+          permissions: normalizePermissions(
+            cached.actorCapabilities.accountTier,
+            cached.actorCapabilities.permissions
+          ),
+        });
+      }
+      setLoading(false);
+    }
     try {
       const res = await fetch("/api/admin/staff", { cache: "no-store" });
       const json = (await res.json()) as {
@@ -240,6 +261,11 @@ export function StaffAdminClient({
           ),
         });
       }
+      writeFastCache("admin:staff", {
+        users: json.users ?? [],
+        mainAdminTotpEnabled: Boolean(json.mainAdminTotpEnabled),
+        actorCapabilities: json.actorCapabilities,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load staff");
     } finally {
@@ -1117,7 +1143,7 @@ export function StaffAdminClient({
       </section>
 
       {loading ? (
-        <LoadingPanel label="Loading team accounts..." />
+        <AdminTableSkeleton />
       ) : (
         <section id="governance-roles" className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
           <div className="divide-y divide-slate-200">

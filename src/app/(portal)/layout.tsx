@@ -11,12 +11,13 @@ export default async function PortalLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const initialized = await hasAnyProfiles();
+  const [initialized, { user, disabled }] = await Promise.all([
+    hasAnyProfiles(),
+    getSessionUser(),
+  ]);
   if (!initialized) {
     redirect("/setup");
   }
-
-  const { user, disabled } = await getSessionUser();
   if (disabled) {
     redirect("/login?error=account_disabled");
   }
