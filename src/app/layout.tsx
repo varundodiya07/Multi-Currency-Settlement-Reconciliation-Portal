@@ -13,14 +13,23 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+const THEME_INIT_SCRIPT = `
+try {
+  var pref = localStorage.getItem("portal_theme");
+  var isDark = pref === "dark" || (pref === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  if (isDark) document.documentElement.classList.add("dark");
+} catch (e) {}
+`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className="min-h-screen portal-glass-bg text-slate-900 font-sans antialiased">
+    <html lang="en" suppressHydrationWarning>
+      <body className="min-h-screen portal-glass-bg text-slate-900 dark:text-white font-sans antialiased">
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         {children}
       </body>
     </html>

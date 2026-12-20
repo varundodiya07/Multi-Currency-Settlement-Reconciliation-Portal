@@ -70,7 +70,7 @@ export function CurrencyAnalyticsChart({
                 <div
                   title={`Gross: ${item.usdt_gross} USDT`}
                   style={{ height: `${grossPct}%` }}
-                  className="w-4 rounded-t-md bg-gradient-to-t from-slate-900 via-slate-800 to-slate-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] transition-all"
+                  className="w-4 rounded-t-md bg-gradient-to-t from-slate-900 via-slate-800 to-slate-600 dark:from-slate-500 dark:via-slate-400 dark:to-slate-200 border border-slate-500/20 dark:border-white/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] transition-all"
                 />
                 <div
                   title={`Profit: ${item.usdt_net_profit} USDT`}
@@ -93,7 +93,7 @@ export function CurrencyAnalyticsChart({
 
       <div className="flex items-center gap-4 text-[11px] text-slate-500 pt-1">
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-xs bg-slate-800 inline-block" />
+          <span className="h-2.5 w-2.5 rounded-xs bg-slate-800 dark:bg-slate-300 inline-block" />
           Period Gross (USDT)
         </span>
         <span className="inline-flex items-center gap-1.5">

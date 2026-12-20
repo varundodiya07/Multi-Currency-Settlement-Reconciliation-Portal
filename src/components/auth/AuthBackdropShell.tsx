@@ -179,13 +179,7 @@ export function AuthBackdropShell({
   topAction,
 }: AuthBackdropShellProps) {
   return (
-    <div
-      className="portal-glass-surface auth-glass-shell relative flex min-h-screen w-full flex-col justify-between overflow-x-hidden px-4 py-6 sm:px-8 sm:py-8"
-      style={{
-        background:
-          "radial-gradient(900px circle at 12% 10%, rgba(16, 64, 216, 0.12), transparent 55%), radial-gradient(760px circle at 88% 82%, rgba(20, 184, 166, 0.14), transparent 55%), radial-gradient(circle at 50% 42%, #FFFDF9 0%, #F4F7FC 56%, #E8F0FA 100%)",
-      }}
-    >
+    <div className="portal-glass-surface auth-glass-shell auth-glass-backdrop relative flex min-h-screen w-full flex-col justify-between overflow-x-hidden px-4 py-6 sm:px-8 sm:py-8">
       {/* Flowing cobalt-blue vector guilloche wave ribbons & dashed orbital paths */}
       <svg
         aria-hidden="true"

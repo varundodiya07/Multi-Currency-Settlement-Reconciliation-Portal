@@ -606,9 +606,20 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await expect(adminPage.locator("text=account.identifier_reveal").first()).toBeVisible();
     await expect(adminPage.locator("text=kyc.delete").first()).toBeVisible();
 
-    // 6B. Enterprise Features Verification (Dark Mode, Notifications, Bulk Settlement Approval, Auto-Reconcile, PDF Report & Backup)
+    // 6B. Enterprise Features Verification (AMOLED Dark Mode contrast/background, Notifications, Bulk Settlement Approval, Auto-Reconcile, PDF Report & Backup)
     await adminPage.click('button[aria-label="Toggle dark mode"]');
     await expect(adminPage.locator("html")).toHaveClass(/dark/);
+    const amoledCheck = await adminPage.evaluate(() => {
+      const bodyBg = getComputedStyle(document.body).backgroundColor;
+      const h1 = document.querySelector("main h1");
+      const h1Color = h1 ? getComputedStyle(h1).color : "";
+      const card = document.querySelector("main .bg-white");
+      const cardBg = card ? getComputedStyle(card).backgroundColor : "";
+      return { bodyBg, h1Color, cardBg };
+    });
+    expect(amoledCheck.bodyBg).toBe("rgb(0, 0, 0)");
+    expect(amoledCheck.h1Color).toBe("rgb(255, 255, 255)");
+    expect(amoledCheck.cardBg).not.toBe("rgb(255, 255, 255)");
     await adminPage.click('button[aria-label="Toggle dark mode"]');
 
     await adminPage.click('button[aria-label="Open notifications"]');

@@ -319,7 +319,7 @@ export function PortalShell({
   };
 
   return (
-    <div className="portal-glass-surface portal-glass-bg relative min-h-screen text-slate-900 lg:flex">
+    <div className="portal-glass-surface portal-glass-bg relative min-h-screen text-slate-900 dark:text-white lg:flex">
       {/* Ambient Atmospheric Orbs Behind Translucent Glass Panels */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
         <div className="glass-ambient-orb-1 absolute -top-28 -left-24 h-[460px] w-[460px] rounded-full" />
