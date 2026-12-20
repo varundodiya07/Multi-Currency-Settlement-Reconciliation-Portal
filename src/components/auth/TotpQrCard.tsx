@@ -50,10 +50,12 @@ export function TotpQrCard({
     <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center">
       <div className="flex shrink-0 justify-center">
         <svg
+          data-no-glass="true"
           role="img"
           aria-label="Authenticator QR Code"
           viewBox={`-2 -2 ${qrSvg.size + 4} ${qrSvg.size + 4}`}
           shapeRendering="crispEdges"
+          style={{ backgroundColor: "#ffffff" }}
           className="h-32 w-32 rounded-lg border border-slate-200 bg-white p-1"
         >
           <path d={qrSvg.d} fill="#0F172A" />

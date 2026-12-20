@@ -174,7 +174,7 @@ export function NotificationCenterDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-3 sm:p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label="Notifications and Reminders"
@@ -182,7 +182,7 @@ export function NotificationCenterDialog({
       <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xl max-h-[88vh] flex flex-col gap-3.5">
         <div className="flex items-start justify-between border-b border-slate-200 pb-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0B1324] text-teal-400">
+            <div className="liquid-glass-island flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-teal-300">
               <Bell className="h-4 w-4" />
             </div>
             <div className="min-w-0">

@@ -76,13 +76,13 @@ export function DocumentViewerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-6 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label={title || "Private Document Viewer"}
     >
       <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-900 px-4 py-3 text-white">
+        <div className="liquid-glass-header flex flex-wrap items-center justify-between gap-2 border-b border-white/15 px-4 py-3 text-white">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-teal-400 shrink-0" />
@@ -107,7 +107,7 @@ export function DocumentViewerModal({
                   type="button"
                   onClick={() => setZoom((z) => Math.max(50, z - 25))}
                   aria-label="Zoom out"
-                  className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg bg-slate-800 px-2.5 text-xs hover:bg-slate-700"
+                  className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-white/15 bg-white/10 px-2.5 text-xs hover:bg-white/20"
                 >
                   <ZoomOut className="h-4 w-4" />
                 </button>
@@ -116,7 +116,7 @@ export function DocumentViewerModal({
                   type="button"
                   onClick={() => setZoom((z) => Math.min(300, z + 25))}
                   aria-label="Zoom in"
-                  className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg bg-slate-800 px-2.5 text-xs hover:bg-slate-700"
+                  className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-white/15 bg-white/10 px-2.5 text-xs hover:bg-white/20"
                 >
                   <ZoomIn className="h-4 w-4" />
                 </button>
@@ -124,7 +124,7 @@ export function DocumentViewerModal({
                   type="button"
                   onClick={() => setRotation((r) => (r + 90) % 360)}
                   aria-label="Rotate"
-                  className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg bg-slate-800 px-2.5 text-xs hover:bg-slate-700"
+                  className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-white/15 bg-white/10 px-2.5 text-xs hover:bg-white/20"
                 >
                   <RotateCw className="h-4 w-4" />
                 </button>
@@ -145,7 +145,7 @@ export function DocumentViewerModal({
                 href={meta.signedUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-slate-800 px-3 text-xs font-medium hover:bg-slate-700"
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-white/15 bg-white/10 px-3 text-xs font-medium hover:bg-white/20"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 Open
@@ -156,7 +156,7 @@ export function DocumentViewerModal({
               type="button"
               onClick={onClose}
               aria-label="Close viewer"
-              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700"
+              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-white/15 bg-white/10 hover:bg-white/20"
             >
               <X className="h-4 w-4" />
             </button>

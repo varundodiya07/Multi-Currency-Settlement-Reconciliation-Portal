@@ -180,10 +180,10 @@ export function AuthBackdropShell({
 }: AuthBackdropShellProps) {
   return (
     <div
-      className="relative flex min-h-screen w-full flex-col justify-between overflow-x-hidden px-4 py-6 sm:px-8 sm:py-8"
+      className="portal-glass-surface auth-glass-shell relative flex min-h-screen w-full flex-col justify-between overflow-x-hidden px-4 py-6 sm:px-8 sm:py-8"
       style={{
         background:
-          "radial-gradient(circle at 50% 42%, #FFFDF9 0%, #FAF7F0 54%, #F2EEE4 100%)",
+          "radial-gradient(900px circle at 12% 10%, rgba(16, 64, 216, 0.12), transparent 55%), radial-gradient(760px circle at 88% 82%, rgba(20, 184, 166, 0.14), transparent 55%), radial-gradient(circle at 50% 42%, #FFFDF9 0%, #F4F7FC 56%, #E8F0FA 100%)",
       }}
     >
       {/* Flowing cobalt-blue vector guilloche wave ribbons & dashed orbital paths */}
@@ -273,10 +273,10 @@ export function AuthBackdropShell({
         </div>
       </header>
 
-      {/* Main Centered White Elevated Card */}
+      {/* Main Centered Frosted Glass Card */}
       <main className="relative z-10 my-4 flex flex-1 items-center justify-center">
         <div
-          className={`w-full ${maxWidthClass} rounded-[26px] border border-slate-200/90 bg-white/95 p-6 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.12),0_4px_20px_-6px_rgba(16,64,216,0.08)] backdrop-blur-xs sm:p-9`}
+          className={`glass-auth-card w-full ${maxWidthClass} rounded-[28px] p-6 sm:p-9`}
         >
           {children}
         </div>
