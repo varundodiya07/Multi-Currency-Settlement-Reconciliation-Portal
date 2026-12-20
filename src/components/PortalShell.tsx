@@ -21,6 +21,7 @@ import {
   ServerCrash,
   Sun,
   Moon,
+  PanelLeftClose,
   ShieldCheck,
   User as UserIcon,
   X,
@@ -124,6 +125,9 @@ export function PortalShell({
   const pathname = usePathname();
   const router = useRouter();
   const [accountOpen, setAccountOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const [signingOut, setSigningOut] = useState(false);
 
   // Theme preference persisted in localStorage ("light" | "dark" | "system")
@@ -251,6 +255,29 @@ export function PortalShell({
     void loadNotifications(notifShowHistory);
   }, [loadNotifications, notifShowHistory]);
 
+  useEffect(() => {
+    if (accountOpen) {
+      accountMenuRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [accountOpen]);
+
+  useEffect(() => {
+    if (!mobileSidebarOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileSidebarOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileSidebarOpen]);
+
+  const toggleSidebarResponsive = useCallback(() => {
+    if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+      setDesktopSidebarOpen((prev) => !prev);
+    } else {
+      setMobileSidebarOpen((prev) => !prev);
+    }
+  }, []);
+
   const tabs = user.role === "admin" ? ADMIN_TABS : STAFF_TABS;
 
   const { status, retryConnection } = useRealtimeSync({
@@ -327,21 +354,52 @@ export function PortalShell({
         <div className="glass-ambient-orb-3 absolute -bottom-32 left-1/3 h-[440px] w-[440px] rounded-full" />
       </div>
 
-      {/* Desktop Liquid Navy Glass Sidebar */}
-      <aside className="liquid-glass-sidebar hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 text-slate-100 z-30">
-        <div className="flex items-center justify-between px-4 py-4 border-b border-white/10">
-          <div>
+      {/* Mobile/Tablet Slide-Over Backdrop Scrim */}
+      {mobileSidebarOpen ? (
+        <div
+          aria-hidden="true"
+          onClick={() => setMobileSidebarOpen(false)}
+          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs lg:hidden"
+        />
+      ) : null}
+
+      {/* Collapsible & Scrollable Liquid Navy Glass Sidebar (Desktop + Slide-over Mobile Drawer) */}
+      <aside
+        aria-label="Workspace sidebar"
+        className={`liquid-glass-sidebar glass-scrollbar fixed inset-y-0 left-0 z-50 lg:z-30 w-64 max-w-[85vw] h-dvh overflow-y-auto overflow-x-hidden overscroll-contain flex-col pb-4 text-slate-100 transition-transform duration-250 ease-out ${
+          mobileSidebarOpen ? "flex translate-x-0" : "hidden lg:flex"
+        } ${desktopSidebarOpen ? "lg:translate-x-0" : "lg:-translate-x-full lg:pointer-events-none"}`}
+      >
+        <div className="flex items-center justify-between gap-2 px-4 py-4 border-b border-white/10 shrink-0">
+          <div className="min-w-0">
             <p className="text-xs font-semibold uppercase tracking-wider text-teal-300">
               Settlement Ops
             </p>
-            <h1 className="text-sm font-bold text-white leading-tight">
+            <h1 className="truncate text-sm font-bold text-white leading-tight">
               Reconciliation Portal
             </h1>
           </div>
-          <SyncPill status={status} />
+          <div className="flex items-center gap-1.5 shrink-0">
+            <SyncPill status={status} />
+            <button
+              type="button"
+              data-testid="sidebar-close-btn"
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+                  setDesktopSidebarOpen(false);
+                }
+              }}
+              aria-label="Close sidebar menu"
+              title="Close sidebar menu"
+              className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg border border-white/12 bg-white/8 text-slate-200 hover:bg-white/16 hover:text-white focus-visible:outline-2 focus-visible:outline-teal-400"
+            >
+              <PanelLeftClose className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10">
+        <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -372,7 +430,7 @@ export function PortalShell({
           </button>
         </div>
 
-        <nav aria-label="Primary navigation" className="flex-1 px-3 py-4 space-y-1.5">
+        <nav aria-label="Primary navigation" className="flex-1 px-3 py-4 space-y-1.5 shrink-0">
           {tabs.map((item) => {
             const Icon = item.icon;
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
@@ -380,6 +438,7 @@ export function PortalShell({
               <Link
                 key={item.href}
                 href={item.href}
+                onClick={() => setMobileSidebarOpen(false)}
                 className={`flex min-h-[44px] items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium border transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-400 ${
                   active
                     ? "border-teal-300/35 bg-gradient-to-r from-teal-500/90 to-emerald-600/85 text-white shadow-[0_10px_24px_-8px_rgba(20,184,166,0.6),inset_0_1px_0_rgba(255,255,255,0.28)]"
@@ -393,8 +452,8 @@ export function PortalShell({
           })}
         </nav>
 
-        {/* Account Menu in Sidebar Footer */}
-        <div className="border-t border-white/10 p-3 relative">
+        {/* Scrollable & Collapsible Account Menu in Sidebar Footer */}
+        <div className="border-t border-white/10 p-3 relative shrink-0">
           <button
             type="button"
             onClick={() => setAccountOpen((o) => !o)}
@@ -409,36 +468,52 @@ export function PortalShell({
               <span className="rounded-md border border-teal-400/25 bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-teal-200">
                 {user.role}
               </span>
-              <ChevronDown className="h-4 w-4 text-slate-300" />
+              <ChevronDown
+                className={`h-4 w-4 text-slate-300 transition-transform duration-200 ${
+                  accountOpen ? "rotate-180 text-teal-300" : ""
+                }`}
+              />
             </div>
           </button>
 
           {accountOpen ? (
-            <div className="liquid-glass-panel island-panel-animate mt-2 space-y-1 rounded-xl p-1.5">
+            <div
+              ref={accountMenuRef}
+              className="liquid-glass-panel island-panel-animate glass-scrollbar mt-2 max-h-[min(360px,52dvh)] overflow-y-auto overscroll-contain space-y-1 rounded-xl p-1.5"
+            >
               {user.role === "admin" ? (
                 <>
                   <Link
                     href="/admin/staff"
-                    onClick={() => setAccountOpen(false)}
+                    onClick={() => {
+                      setAccountOpen(false);
+                      setMobileSidebarOpen(false);
+                    }}
                     className="flex min-h-[40px] items-center gap-2.5 rounded-lg px-3 text-xs font-medium text-slate-100 hover:bg-white/10"
                   >
-                    <Users className="h-4 w-4 text-teal-300" />
+                    <Users className="h-4 w-4 text-teal-300 shrink-0" />
                     Staff Management
                   </Link>
                   <Link
                     href="/admin/audit"
-                    onClick={() => setAccountOpen(false)}
+                    onClick={() => {
+                      setAccountOpen(false);
+                      setMobileSidebarOpen(false);
+                    }}
                     className="flex min-h-[40px] items-center gap-2.5 rounded-lg px-3 text-xs font-medium text-slate-100 hover:bg-white/10"
                   >
-                    <ClipboardList className="h-4 w-4 text-teal-300" />
+                    <ClipboardList className="h-4 w-4 text-teal-300 shrink-0" />
                     Audit Log
                   </Link>
                   <Link
                     href="/admin/settings"
-                    onClick={() => setAccountOpen(false)}
+                    onClick={() => {
+                      setAccountOpen(false);
+                      setMobileSidebarOpen(false);
+                    }}
                     className="flex min-h-[40px] items-center gap-2.5 rounded-lg px-3 text-xs font-medium text-slate-100 hover:bg-white/10"
                   >
-                    <Settings className="h-4 w-4 text-teal-300" />
+                    <Settings className="h-4 w-4 text-teal-300 shrink-0" />
                     Settings &amp; Backups
                   </Link>
                   <div className="my-1 border-t border-white/10" />
@@ -446,30 +521,37 @@ export function PortalShell({
               ) : null}
               <button
                 type="button"
-                onClick={() => openUserDialog("profile", "overview")}
+                onClick={() => {
+                  setMobileSidebarOpen(false);
+                  openUserDialog("profile", "overview");
+                }}
                 className="flex w-full min-h-[40px] items-center gap-2.5 rounded-lg px-3 text-xs font-medium text-slate-100 hover:bg-white/10"
               >
-                <UserIcon className="h-4 w-4 text-teal-300" />
+                <UserIcon className="h-4 w-4 text-teal-300 shrink-0" />
                 Profile, Sessions &amp; Dock
               </button>
               <button
                 type="button"
                 onClick={() => {
                   setAccountOpen(false);
+                  setMobileSidebarOpen(false);
                   setSecOpen(true);
                 }}
                 className="flex w-full min-h-[40px] items-center gap-2.5 rounded-lg px-3 text-xs font-medium text-slate-100 hover:bg-white/10"
               >
-                <ShieldCheck className="h-4 w-4 text-teal-300" />
+                <ShieldCheck className="h-4 w-4 text-teal-300 shrink-0" />
                 Google Auth &amp; 2FA Settings
               </button>
               <button
                 type="button"
                 disabled={signingOut}
-                onClick={() => openUserDialog("signout")}
+                onClick={() => {
+                  setMobileSidebarOpen(false);
+                  openUserDialog("signout");
+                }}
                 className="flex w-full min-h-[40px] items-center gap-2.5 rounded-lg px-3 text-xs font-medium text-rose-300 hover:bg-rose-950/60"
               >
-                <LogOut className="h-4 w-4" />
+                <LogOut className="h-4 w-4 shrink-0" />
                 {signingOut ? "Signing out..." : "Sign Out"}
               </button>
             </div>
@@ -478,7 +560,11 @@ export function PortalShell({
       </aside>
 
       {/* Main Content Column */}
-      <div className="relative z-10 flex-1 lg:pl-64 flex flex-col min-w-0">
+      <div
+        className={`relative z-10 flex-1 flex flex-col min-w-0 transition-[padding] duration-250 ease-out ${
+          desktopSidebarOpen ? "lg:pl-64" : "lg:pl-0"
+        }`}
+      >
         {/* Sticky Liquid Glass Smart Header (Synchronized across mobile, tablet, laptop & desktop) */}
         <SmartHeader
           user={user}
@@ -488,6 +574,8 @@ export function PortalShell({
           unreadCount={unreadCount}
           themePreference={themePreference}
           onThemeChange={setTheme}
+          sidebarOpen={desktopSidebarOpen}
+          onToggleSidebar={toggleSidebarResponsive}
           onOpenNotifications={() => {
             setAccountOpen(false);
             setNotifOpen(true);

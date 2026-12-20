@@ -14,6 +14,8 @@ import {
   Minimize2,
   Monitor,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   RefreshCw,
   ServerCrash,
   Settings,
@@ -43,6 +45,8 @@ export interface SmartHeaderProps {
   onOpenNotifications: () => void;
   onOpenDialog: (dialog: UserDialogKind, profileTab?: ProfileModalTab) => void;
   onOpenTwoFactorModal: () => void;
+  sidebarOpen?: boolean;
+  onToggleSidebar?: () => void;
 }
 
 function getUserInitials(fullName: string, email: string): string {
@@ -159,6 +163,8 @@ export function SmartHeader({
   onOpenNotifications,
   onOpenDialog,
   onOpenTwoFactorModal,
+  sidebarOpen = true,
+  onToggleSidebar,
 }: SmartHeaderProps) {
   const [compact, setCompact] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -297,8 +303,24 @@ export function SmartHeader({
         </div>
 
         <div className="relative flex items-center justify-between gap-2 min-w-0">
-          {/* Left: Brand Mark + Compact App Name + Business Date/TZ */}
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          {/* Left: Sidebar Toggle + Brand Mark + Compact App Name + Business Date/TZ */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            {onToggleSidebar ? (
+              <button
+                type="button"
+                data-testid="sidebar-toggle-btn"
+                onClick={onToggleSidebar}
+                aria-label={sidebarOpen ? "Close sidebar menu" : "Open sidebar menu"}
+                title={sidebarOpen ? "Close sidebar menu" : "Open sidebar menu"}
+                className="inline-flex min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] shrink-0 items-center justify-center rounded-xl border border-white/15 bg-slate-900/50 text-teal-300 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+              >
+                {sidebarOpen ? (
+                  <PanelLeftClose className="h-4 w-4" />
+                ) : (
+                  <PanelLeftOpen className="h-4 w-4" />
+                )}
+              </button>
+            ) : null}
             <Link
               href={homeHref}
               className="group flex items-center gap-2.5 min-w-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"

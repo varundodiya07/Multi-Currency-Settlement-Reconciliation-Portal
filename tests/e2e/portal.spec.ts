@@ -745,6 +745,31 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
 
     // Tablet/Desktop Dynamic Island: drag, boundary clamp, persist across reload, orientation & reset
     await adminPage.setViewportSize({ width: 1280, height: 800 });
+
+    // Verify Desktop Sidebar Open/Close toggle + Scrollable Account Menu on short laptop viewport (640px height)
+    await adminPage.setViewportSize({ width: 1280, height: 640 });
+    await adminPage.click('aside button[aria-expanded]');
+    const signOutSidebarBtn = adminPage.locator('aside button:has-text("Sign Out")');
+    await expect(signOutSidebarBtn).toBeVisible();
+    await signOutSidebarBtn.scrollIntoViewIfNeeded();
+    const asideScrollCheck = await adminPage.evaluate(() => {
+      const aside = document.querySelector("aside");
+      return aside ? getComputedStyle(aside).overflowY : "";
+    });
+    expect(asideScrollCheck).toBe("auto");
+    await adminPage.click('aside button[aria-expanded]');
+
+    await adminPage.click('[data-testid="sidebar-close-btn"]');
+    await expect(adminPage.locator('[data-testid="sidebar-toggle-btn"]')).toHaveAttribute(
+      "aria-label",
+      "Open sidebar menu"
+    );
+    await adminPage.click('[data-testid="sidebar-toggle-btn"]');
+    await expect(adminPage.locator('[data-testid="sidebar-toggle-btn"]')).toHaveAttribute(
+      "aria-label",
+      "Close sidebar menu"
+    );
+    await adminPage.setViewportSize({ width: 1280, height: 800 });
     const dragHandle = adminPage.locator('[data-testid="island-drag-handle"]');
     await expect(dragHandle).toBeVisible();
     await adminPage.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
