@@ -9,7 +9,7 @@ import {
   verifyPasswordLocal,
 } from "@/lib/server/auth";
 import { decryptSensitiveValue, encryptSensitiveValue } from "@/lib/server/crypto";
-import { handleApiError, jsonNoStore, rateLimitedResponse } from "@/lib/server/http";
+import { handleApiError, isHttpsRequest, jsonNoStore, rateLimitedResponse } from "@/lib/server/http";
 import { execServiceQuery } from "@/lib/server/local-pg";
 import { checkRateLimit, getClientIp, resetRateLimit } from "@/lib/server/rate-limit";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
@@ -417,7 +417,7 @@ export async function POST(req: NextRequest) {
         httpOnly: true,
         sameSite: "lax",
         path: "/",
-        secure: process.env.NODE_ENV === "production",
+        secure: isHttpsRequest(req),
         maxAge: sessionTtlSeconds,
       });
       return response;

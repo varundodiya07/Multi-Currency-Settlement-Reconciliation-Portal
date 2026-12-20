@@ -19,6 +19,12 @@ function csvField(raw: string, neutralize = true): string {
 export async function GET(req: NextRequest) {
   try {
     const actor = await requireAdmin();
+    if (!actor.isSuperAdmin && actor.permissions?.can_view_audit === false) {
+      return jsonNoStore(
+        { error: "Forbidden: Your assigned permissions do not include Audit Log access." },
+        403
+      );
+    }
     const { searchParams } = new URL(req.url);
     const action = searchParams.get("action")?.trim() || "";
     const recordType = searchParams.get("recordType")?.trim() || "";

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getCurrentSessionTokenId, requireAuthenticatedUser } from "@/lib/server/auth";
 import { writeSystemAudit } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
+import { getUserDetailsAndHierarchy } from "@/lib/server/invitations";
 import { execServiceQuery } from "@/lib/server/local-pg";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
 import { createSupabaseAdminClient, createSupabaseServerClient } from "@/lib/server/supabase";
@@ -83,8 +84,29 @@ export async function GET() {
         ),
       ]);
 
+      const hierarchyDetails = await getUserDetailsAndHierarchy({
+        targetUserId: actor.id,
+        includeFullAudit: false,
+      });
+
       return jsonNoStore({
         profile: profRes.rows[0] ?? null,
+        hierarchy: hierarchyDetails
+          ? {
+              account_tier: hierarchyDetails.profile.account_tier,
+              account_tier_label: hierarchyDetails.profile.account_tier_label,
+              permissions: hierarchyDetails.profile.permissions,
+              activated_at: hierarchyDetails.profile.activated_at,
+              updated_at: hierarchyDetails.profile.updated_at,
+              createdBy: hierarchyDetails.createdBy,
+              lastModifiedBy: hierarchyDetails.lastModifiedBy,
+              latestInvitation: hierarchyDetails.latestInvitation,
+              lastLogin: hierarchyDetails.lastLogin,
+              creationAncestors: hierarchyDetails.creationAncestors,
+              createdDescendants:
+                actor.role === "admin" ? hierarchyDetails.createdDescendants : [],
+            }
+          : null,
         activeSessions: sessRes.rows.map((s) => ({
           id: s.id,
           user_agent: s.user_agent,
@@ -142,8 +164,29 @@ export async function GET() {
     const identities = authData.user?.identities ?? [];
     const googleLinked = identities.some((id) => id.provider === "google");
 
+    const hierarchyDetails = await getUserDetailsAndHierarchy({
+      targetUserId: actor.id,
+      includeFullAudit: false,
+    });
+
     return jsonNoStore({
       profile: prof ?? null,
+      hierarchy: hierarchyDetails
+        ? {
+            account_tier: hierarchyDetails.profile.account_tier,
+            account_tier_label: hierarchyDetails.profile.account_tier_label,
+            permissions: hierarchyDetails.profile.permissions,
+            activated_at: hierarchyDetails.profile.activated_at,
+            updated_at: hierarchyDetails.profile.updated_at,
+            createdBy: hierarchyDetails.createdBy,
+            lastModifiedBy: hierarchyDetails.lastModifiedBy,
+            latestInvitation: hierarchyDetails.latestInvitation,
+            lastLogin: hierarchyDetails.lastLogin,
+            creationAncestors: hierarchyDetails.creationAncestors,
+            createdDescendants:
+              actor.role === "admin" ? hierarchyDetails.createdDescendants : [],
+          }
+        : null,
       activeSessions: (sessions ?? []).map((s) => ({
         id: s.id,
         user_agent: s.user_agent,

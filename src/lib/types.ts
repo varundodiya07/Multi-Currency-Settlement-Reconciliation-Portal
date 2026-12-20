@@ -1,4 +1,7 @@
+import type { AccountTier, UserPermissions } from "./domain/permissions";
+
 export type UserRole = "admin" | "staff";
+export type { AccountTier, UserPermissions };
 
 export interface SessionUser {
   id: string;
@@ -7,6 +10,9 @@ export interface SessionUser {
   role: UserRole;
   isActive: boolean;
   isMainAdmin: boolean;
+  isSuperAdmin?: boolean;
+  accountTier?: AccountTier;
+  permissions?: UserPermissions;
   staffCode?: string | null;
 }
 

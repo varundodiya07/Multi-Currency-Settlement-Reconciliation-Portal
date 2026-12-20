@@ -19,6 +19,7 @@ const MIGRATIONS = [
   "supabase/migrations/0011_profile_personal_email.sql",
   "supabase/migrations/0012_user_2fa_governance.sql",
   "supabase/migrations/0013_sessions_and_security_audit.sql",
+  "supabase/migrations/0014_user_invitations_and_hierarchy.sql",
 ];
 
 let db: PGlite;
@@ -963,5 +964,65 @@ describe("PostgreSQL Migrations, Acceptance Tests A-D & RLS Enforcement", () => 
       `SELECT id FROM public.user_sessions`
     );
     expect(adminSeen.rows.length).toBeGreaterThanOrEqual(2);
+
+    // 15. Migration 0014 hierarchical roles, secondary Super Admin, & single-use invitations RLS
+    const secSuperId = crypto.randomUUID();
+    await db.query(
+      `INSERT INTO auth.users (id, email) VALUES ($1, 'super2@portal.test')`,
+      [secSuperId]
+    );
+    await db.query(
+      `INSERT INTO public.profiles (id, email, full_name, role, account_tier, is_main_admin, staff_code, created_by, is_active)
+       VALUES ($1, 'super2@portal.test', 'Secondary Super', 'admin', 'super_admin', false, 'SUP-002', $2, true)`,
+      [secSuperId, adminId]
+    );
+    const supCheck = await db.query<{ account_tier: string; is_main_admin: boolean }>(
+      `SELECT account_tier, is_main_admin FROM public.profiles WHERE id = $1`,
+      [secSuperId]
+    );
+    expect(supCheck.rows[0]?.account_tier).toBe("super_admin");
+    expect(supCheck.rows[0]?.is_main_admin).toBe(false);
+
+    // Trigger clamps staff role away from super_admin/admin tiers
+    const rogueStaffId = crypto.randomUUID();
+    await db.query(`INSERT INTO auth.users (id, email) VALUES ($1, 'roguestaff@portal.test')`, [rogueStaffId]);
+    await db.query(
+      `INSERT INTO public.profiles (id, email, full_name, role, account_tier, staff_code)
+       VALUES ($1, 'roguestaff@portal.test', 'Rogue', 'staff', 'super_admin', 'STF-999')`,
+      [rogueStaffId]
+    );
+    const rogueCheck = await db.query<{ account_tier: string }>(
+      `SELECT account_tier FROM public.profiles WHERE id = $1`,
+      [rogueStaffId]
+    );
+    expect(rogueCheck.rows[0]?.account_tier).toBe("staff");
+
+    // user_invitations blocks direct SQL reads of token_hash/token_encrypted and isolates Staff RLS
+    const invId = crypto.randomUUID();
+    await db.query(
+      `INSERT INTO public.user_invitations (id, user_id, email, assigned_role, token_hash, token_encrypted, expiry_hours, expires_at, created_by)
+       VALUES ($1, $2, 'super2@portal.test', 'super_admin', 'hash_secret_123', 'enc_secret_123', 48, now() + interval '48 hours', $3)`,
+      [invId, secSuperId, adminId]
+    );
+    await expect(
+      asActor(admin, `SELECT token_hash FROM public.user_invitations WHERE id = $1`, [invId])
+    ).rejects.toThrow(/permission denied/i);
+    await expect(
+      asActor(staff, `SELECT token_encrypted FROM public.user_invitations WHERE id = $1`, [invId])
+    ).rejects.toThrow(/permission denied/i);
+
+    const staffInvRows = await asActor<{ id: string }>(
+      staff,
+      `SELECT id FROM public.user_invitations WHERE user_id = $1`,
+      [secSuperId]
+    );
+    expect(staffInvRows.rows).toHaveLength(0);
+
+    const adminInvRows = await asActor<{ id: string; assigned_role: string }>(
+      admin,
+      `SELECT id, assigned_role FROM public.user_invitations WHERE id = $1`,
+      [invId]
+    );
+    expect(adminInvRows.rows[0]?.assigned_role).toBe("super_admin");
   });
 });

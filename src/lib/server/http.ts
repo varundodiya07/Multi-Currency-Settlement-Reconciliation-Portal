@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { AuthError } from "./auth";
 
@@ -73,4 +73,26 @@ export function handleApiError(err: unknown): NextResponse {
   }
 
   return jsonNoStore({ error: msg }, 500);
+}
+
+/**
+ * Resolves the caller-facing HTTP origin across direct Next.js servers, reverse proxies, and Vercel.
+ */
+export function resolveRequestOrigin(req: NextRequest): string {
+  const forwardedHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const host = forwardedHost || req.headers.get("host")?.trim();
+  if (host) {
+    const proto =
+      req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
+      req.nextUrl.protocol.replace(":", "") ||
+      "https";
+    return `${proto}://${host}`;
+  }
+  return req.nextUrl.origin;
+}
+
+export function isHttpsRequest(req: NextRequest): boolean {
+  const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim()?.toLowerCase();
+  if (proto) return proto === "https";
+  return req.nextUrl.protocol === "https:";
 }

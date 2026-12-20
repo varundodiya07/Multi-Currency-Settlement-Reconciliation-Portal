@@ -3,7 +3,12 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { maskIdNumber } from "@/lib/domain/utr";
 import {
-  assertMainAdminOrSensitiveApproval,
+  evaluateRoleAssignment,
+  formatTierLabel,
+  normalizePermissions,
+  resolveAccountTier,
+} from "@/lib/domain/permissions";
+import {
   isMainAdminTotpEnabled,
   readMasterPinHash,
   requireAdmin,
@@ -13,21 +18,43 @@ import {
 } from "@/lib/server/auth";
 import { encryptSensitiveValue } from "@/lib/server/crypto";
 import { writeSystemAudit } from "@/lib/server/db";
-import { handleApiError, jsonNoStore } from "@/lib/server/http";
+import { handleApiError, jsonNoStore, resolveRequestOrigin } from "@/lib/server/http";
+import {
+  buildInvitationLink,
+  computeEffectiveInviteStatus,
+  createInvitationRecord,
+} from "@/lib/server/invitations";
 import { execServiceQuery } from "@/lib/server/local-pg";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
 import { createSupabaseAdminClient } from "@/lib/server/supabase";
 
+const PermissionsInputSchema = z
+  .object({
+    can_create_super_admin: z.boolean().optional(),
+    can_create_admin: z.boolean().optional(),
+    can_create_staff: z.boolean().optional(),
+    can_manage_invitations: z.boolean().optional(),
+    can_manage_roles: z.boolean().optional(),
+    can_view_audit: z.boolean().optional(),
+    can_manage_settings: z.boolean().optional(),
+    can_enter_transactions: z.boolean().optional(),
+    can_log_chargebacks: z.boolean().optional(),
+  })
+  .optional();
+
 const InviteStaffSchema = z.object({
   email: z.string().trim().email(),
-  fullName: z.string().trim().min(2, "Staff Full Name is required").max(120),
+  fullName: z.string().trim().min(2, "Full Name is required").max(120),
   staffCode: z
     .string()
     .trim()
-    .min(2, "Staff ID is required")
+    .min(2, "User / Staff ID is required")
     .max(40)
     .transform((s) => s.toUpperCase()),
-  role: z.enum(["admin", "staff"]).default("staff"),
+  role: z.enum(["admin", "staff"]).optional(),
+  accountTier: z.enum(["super_admin", "admin", "staff"]).optional(),
+  permissions: PermissionsInputSchema,
+  expiryHours: z.coerce.number().int().min(1).max(720).optional().default(48),
   personalEmail: z
     .string()
     .trim()
@@ -44,7 +71,7 @@ const InviteStaffSchema = z.object({
     .optional()
     .default("")
     .refine((v) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v), "Birth date must be YYYY-MM-DD"),
-  // Required only if inviting directly as Admin (Main Admin 3-credential authorization)
+  // Required when Main Admin or Super Admin creates an Admin / Super Admin
   adminPassword: z.string().optional(),
   masterResetPin: z.string().optional(),
   authenticatorCode: z.string().optional(),
@@ -52,7 +79,7 @@ const InviteStaffSchema = z.object({
 
 export async function GET() {
   try {
-    await requireAdmin();
+    const actor = await requireAdmin();
 
     if (isLocalDevDbMode()) {
       const res = await execServiceQuery<{
@@ -61,6 +88,8 @@ export async function GET() {
         personal_email: string;
         full_name: string;
         role: "admin" | "staff";
+        account_tier: string | null;
+        permissions: Record<string, unknown> | null;
         is_active: boolean;
         is_main_admin: boolean;
         staff_code: string | null;
@@ -70,57 +99,200 @@ export async function GET() {
         birth_date: string | null;
         disabled_at: string | null;
         created_at: string;
+        activated_at: string | null;
+        updated_at: string;
+        created_by: string | null;
+        creator_name: string | null;
+        creator_staff_code: string | null;
+        creator_role: string | null;
+        creator_tier: string | null;
+        modifier_name: string | null;
         invite_pending: boolean;
         totp_enabled: boolean;
         totp_enforced: boolean;
+        inv_status: string | null;
+        inv_expires_at: string | null;
+        inv_resent_count: number | null;
+        inv_creator_name: string | null;
+        last_login_at: string | null;
+        last_login_ip: string | null;
       }>(
-        `SELECT p.id, p.email, COALESCE(p.personal_email, '') AS personal_email, p.full_name, p.role, p.is_active,
+        `SELECT p.id, p.email, COALESCE(p.personal_email, '') AS personal_email, p.full_name, p.role,
+                p.account_tier, p.permissions, p.is_active,
                 COALESCE(p.is_main_admin, false) AS is_main_admin,
                 p.staff_code, p.phone_number, p.address, p.govt_id_masked,
-                p.birth_date::text AS birth_date, p.disabled_at, p.created_at,
-                (COALESCE(u.encrypted_password, '') = '') AS invite_pending,
+                p.birth_date::text AS birth_date, p.disabled_at::text AS disabled_at,
+                p.created_at::text AS created_at, p.activated_at::text AS activated_at,
+                p.updated_at::text AS updated_at,
+                COALESCE(p.created_by, p.invited_by) AS created_by,
+                cr.full_name AS creator_name, cr.staff_code AS creator_staff_code,
+                cr.role AS creator_role, cr.account_tier AS creator_tier,
+                md.full_name AS modifier_name,
+                (COALESCE(u.encrypted_password, '') = '' OR (li.status = 'pending')) AS invite_pending,
                 COALESCE(us.totp_enabled, false) AS totp_enabled,
-                COALESCE(us.totp_enforced, false) AS totp_enforced
+                COALESCE(us.totp_enforced, false) AS totp_enforced,
+                li.status AS inv_status,
+                li.expires_at::text AS inv_expires_at,
+                li.resent_count AS inv_resent_count,
+                icr.full_name AS inv_creator_name,
+                ls.created_at::text AS last_login_at,
+                ls.ip_address AS last_login_ip
          FROM public.profiles p
          JOIN auth.users u ON u.id = p.id
          LEFT JOIN public.user_security us ON us.user_id = p.id
+         LEFT JOIN public.profiles cr ON cr.id = COALESCE(p.created_by, p.invited_by)
+         LEFT JOIN public.profiles md ON md.id = p.last_modified_by
+         LEFT JOIN LATERAL (
+           SELECT status, expires_at, resent_count, created_by
+           FROM public.user_invitations
+           WHERE user_id = p.id
+           ORDER BY created_at DESC LIMIT 1
+         ) li ON true
+         LEFT JOIN public.profiles icr ON icr.id = li.created_by
+         LEFT JOIN LATERAL (
+           SELECT created_at, ip_address
+           FROM public.user_sessions
+           WHERE user_id = p.id
+           ORDER BY created_at DESC LIMIT 1
+         ) ls ON true
          ORDER BY p.is_main_admin DESC, p.created_at ASC`
       );
-      const mainAdminTotpEnabled = res.rows.some((u) => u.is_main_admin && u.totp_enabled);
-      return jsonNoStore({ users: res.rows, mainAdminTotpEnabled });
+
+      const mapped = res.rows.map((u) => {
+        const tier = resolveAccountTier({
+          role: u.role,
+          is_main_admin: u.is_main_admin,
+          account_tier: u.account_tier,
+        });
+        const effInvite = u.inv_status
+          ? computeEffectiveInviteStatus(u.inv_status, u.inv_expires_at)
+          : u.invite_pending
+          ? "pending"
+          : u.activated_at
+          ? "activated"
+          : "none";
+        return {
+          ...u,
+          account_tier: tier,
+          permissions: normalizePermissions(tier, u.permissions),
+          invite_status: effInvite,
+          invite_pending: effInvite === "pending" || (u.invite_pending && effInvite !== "revoked" && effInvite !== "activated"),
+        };
+      });
+
+      const mainAdminTotpEnabled = mapped.some((u) => u.is_main_admin && u.totp_enabled);
+      return jsonNoStore({
+        users: mapped,
+        mainAdminTotpEnabled,
+        actorCapabilities: {
+          isMainAdmin: actor.isMainAdmin,
+          isSuperAdmin: Boolean(actor.isSuperAdmin || actor.isMainAdmin),
+          accountTier: actor.accountTier ?? (actor.isMainAdmin ? "super_admin" : "admin"),
+          permissions: actor.permissions,
+        },
+      });
     }
 
     const admin = createSupabaseAdminClient();
-    const [{ data, error }, { data: secRows }] = await Promise.all([
-      admin
-        .from("profiles")
-        .select(
-          "id, email, personal_email, full_name, role, is_active, is_main_admin, staff_code, phone_number, address, govt_id_masked, birth_date, disabled_at, created_at"
-        )
-        .order("is_main_admin", { ascending: false })
-        .order("created_at", { ascending: true }),
-      admin.from("user_security").select("user_id, totp_enabled, totp_enforced"),
-    ]);
+    const [{ data, error }, { data: secRows }, { data: invRows }, { data: sessRows }] =
+      await Promise.all([
+        admin
+          .from("profiles")
+          .select(
+            "id, email, personal_email, full_name, role, account_tier, permissions, is_active, is_main_admin, staff_code, phone_number, address, govt_id_masked, birth_date, disabled_at, created_at, activated_at, updated_at, created_by, invited_by, last_modified_by"
+          )
+          .order("is_main_admin", { ascending: false })
+          .order("created_at", { ascending: true }),
+        admin.from("user_security").select("user_id, totp_enabled, totp_enforced"),
+        admin
+          .from("user_invitations")
+          .select("user_id, status, expires_at, resent_count, created_by, created_at")
+          .order("created_at", { ascending: false })
+          .limit(300),
+        admin
+          .from("user_sessions")
+          .select("user_id, created_at, ip_address")
+          .order("created_at", { ascending: false })
+          .limit(300),
+      ]);
     if (error) throw new Error(error.message);
+
+    const profMap = new Map((data ?? []).map((p) => [String(p.id), p]));
     const secMap = new Map(
       (secRows ?? []).map((s) => [
         String(s.user_id),
         { totp_enabled: Boolean(s.totp_enabled), totp_enforced: Boolean(s.totp_enforced) },
       ])
     );
+    const latestInvMap = new Map<string, (typeof invRows extends Array<infer T> | null ? T : never)>();
+    for (const inv of invRows ?? []) {
+      const uid = String(inv.user_id);
+      if (!latestInvMap.has(uid)) latestInvMap.set(uid, inv);
+    }
+    const latestSessMap = new Map<string, { created_at: string; ip_address: string }>();
+    for (const s of sessRows ?? []) {
+      const uid = String(s.user_id);
+      if (!latestSessMap.has(uid)) {
+        latestSessMap.set(uid, {
+          created_at: String(s.created_at),
+          ip_address: String(s.ip_address ?? ""),
+        });
+      }
+    }
 
     const mapped = (data ?? []).map((u) => {
       const sec = secMap.get(String(u.id));
+      const inv = latestInvMap.get(String(u.id));
+      const sess = latestSessMap.get(String(u.id));
+      const creatorId = u.created_by ?? u.invited_by;
+      const creator = creatorId ? profMap.get(String(creatorId)) : undefined;
+      const modifier = u.last_modified_by ? profMap.get(String(u.last_modified_by)) : undefined;
+      const invCreator = inv?.created_by ? profMap.get(String(inv.created_by)) : undefined;
+      const tier = resolveAccountTier({
+        role: u.role as "admin" | "staff",
+        is_main_admin: Boolean(u.is_main_admin),
+        account_tier: (u.account_tier as string | null) ?? null,
+      });
+      const effInvite = inv
+        ? computeEffectiveInviteStatus(String(inv.status), String(inv.expires_at))
+        : u.activated_at
+        ? "activated"
+        : "none";
+
       return {
         ...u,
-        invite_pending: false,
+        account_tier: tier,
+        permissions: normalizePermissions(tier, u.permissions as Record<string, unknown>),
+        created_by: creatorId ? String(creatorId) : null,
+        creator_name: creator ? String(creator.full_name) : null,
+        creator_staff_code: creator?.staff_code ? String(creator.staff_code) : null,
+        creator_role: creator ? String(creator.role) : null,
+        creator_tier: creator?.account_tier ? String(creator.account_tier) : null,
+        modifier_name: modifier ? String(modifier.full_name) : null,
+        inv_status: inv ? String(inv.status) : null,
+        invite_status: effInvite,
+        inv_expires_at: inv ? String(inv.expires_at) : null,
+        inv_resent_count: inv ? Number(inv.resent_count ?? 0) : 0,
+        inv_creator_name: invCreator ? String(invCreator.full_name) : null,
+        last_login_at: sess?.created_at ?? null,
+        last_login_ip: sess?.ip_address ?? null,
+        invite_pending: effInvite === "pending" || (!u.activated_at && effInvite !== "revoked"),
         totp_enabled: sec?.totp_enabled ?? false,
         totp_enforced: sec?.totp_enforced ?? false,
       };
     });
     const mainAdminTotpEnabled = mapped.some((u) => Boolean(u.is_main_admin) && u.totp_enabled);
 
-    return jsonNoStore({ users: mapped, mainAdminTotpEnabled });
+    return jsonNoStore({
+      users: mapped,
+      mainAdminTotpEnabled,
+      actorCapabilities: {
+        isMainAdmin: actor.isMainAdmin,
+        isSuperAdmin: Boolean(actor.isSuperAdmin || actor.isMainAdmin),
+        accountTier: actor.accountTier ?? (actor.isMainAdmin ? "super_admin" : "admin"),
+        permissions: actor.permissions,
+      },
+    });
   } catch (err) {
     return handleApiError(err);
   }
@@ -132,53 +304,85 @@ export async function POST(req: NextRequest) {
     const body = InviteStaffSchema.parse(await req.json());
     const email = body.email.toLowerCase();
 
-    let authorizedByMainAdminCode = false;
+    const targetTier = body.accountTier ?? (body.role === "admin" ? "admin" : "staff");
+    const evalRes = evaluateRoleAssignment(actor, targetTier, body.permissions ?? null);
+    if (!evalRes.allowed) {
+      return jsonNoStore({ error: evalRes.reason }, 403);
+    }
 
-    if (body.role === "admin") {
-      if (!actor.isMainAdmin) {
-        return jsonNoStore(
-          { error: "Forbidden: Only Main Admin can create Administrator accounts." },
-          403
-        );
-      }
-      const mainTotpRequired = await isMainAdminTotpEnabled();
-      if (!body.adminPassword || !body.masterResetPin || (mainTotpRequired && !body.authenticatorCode)) {
-        return jsonNoStore(
-          {
-            error: mainTotpRequired
-              ? "Creating an Admin requires Main Admin Login Password, 10-Digit Master PIN, and Main Admin 6-Digit Authenticator Code."
-              : "Creating an Admin requires Main Admin Login Password and 10-Digit Master PIN.",
-          },
-          400
-        );
-      }
-      const pwdOk = await verifyUserAccountPassword(actor.id, actor.email, body.adminPassword);
-      if (!pwdOk) {
-        return jsonNoStore({ error: "Invalid Main Admin account password." }, 401);
-      }
-      const masterHash = await readMasterPinHash();
-      if (!masterHash || !verifyPasswordLocal(body.masterResetPin.trim(), masterHash)) {
-        return jsonNoStore({ error: "Invalid 10-Digit Master Security PIN." }, 401);
-      }
-      if (mainTotpRequired) {
-        const totpRes = await verifyMainAdminTotpCode(body.authenticatorCode || "");
-        if (!totpRes.ok) {
-          return jsonNoStore({ error: totpRes.error || "Invalid Main Admin Authenticator code." }, 401);
+    let authorizedByMainAdminCode = false;
+    const isSuperOrAdminTarget =
+      evalRes.resolvedTier === "super_admin" || evalRes.resolvedTier === "admin";
+
+    if (isSuperOrAdminTarget) {
+      if (actor.isMainAdmin) {
+        const mainTotpRequired = await isMainAdminTotpEnabled();
+        if (
+          !body.adminPassword ||
+          !body.masterResetPin ||
+          (mainTotpRequired && !body.authenticatorCode)
+        ) {
+          return jsonNoStore(
+            {
+              error: mainTotpRequired
+                ? `Creating a ${formatTierLabel(evalRes.resolvedTier)} requires Main Admin Login Password, 10-Digit Master PIN, and Main Admin 6-Digit Authenticator Code.`
+                : `Creating a ${formatTierLabel(evalRes.resolvedTier)} requires Main Admin Login Password and 10-Digit Master PIN.`,
+            },
+            400
+          );
         }
-        authorizedByMainAdminCode = true;
+        const pwdOk = await verifyUserAccountPassword(actor.id, actor.email, body.adminPassword);
+        if (!pwdOk) {
+          return jsonNoStore({ error: "Invalid Main Admin account password." }, 401);
+        }
+        const masterHash = await readMasterPinHash();
+        if (!masterHash || !verifyPasswordLocal(body.masterResetPin.trim(), masterHash)) {
+          return jsonNoStore({ error: "Invalid 10-Digit Master Security PIN." }, 401);
+        }
+        if (mainTotpRequired) {
+          const totpRes = await verifyMainAdminTotpCode(body.authenticatorCode || "");
+          if (!totpRes.ok) {
+            return jsonNoStore(
+              { error: totpRes.error || "Invalid Main Admin Authenticator code." },
+              401
+            );
+          }
+          authorizedByMainAdminCode = true;
+        }
+      } else {
+        // Authorized secondary Super Admin or delegated Admin verify their own password
+        if (!body.adminPassword) {
+          return jsonNoStore(
+            {
+              error: `Enter your account password to authorize creating a ${formatTierLabel(evalRes.resolvedTier)} account.`,
+            },
+            400
+          );
+        }
+        const pwdOk = await verifyUserAccountPassword(actor.id, actor.email, body.adminPassword);
+        if (!pwdOk) {
+          return jsonNoStore({ error: "Invalid account password." }, 401);
+        }
       }
-    } else {
-      const approval = await assertMainAdminOrSensitiveApproval(
-        actor,
-        req.headers.get("x-main-admin-totp")
-      );
-      authorizedByMainAdminCode = approval.approvedByMainAdminTotp;
     }
 
     const govtMasked = body.govtId ? maskIdNumber(body.govtId) : "";
     const govtEncrypted = body.govtId ? encryptSensitiveValue(body.govtId) : null;
     const birthDateVal = body.birthDate ? body.birthDate : null;
     const personalEmailVal = body.personalEmail ? body.personalEmail.toLowerCase() : "";
+    const prefillPayload = {
+      email,
+      personalEmail: personalEmailVal,
+      fullName: body.fullName,
+      staffCode: body.staffCode,
+      phoneNumber: body.phoneNumber,
+      address: body.address,
+      birthDate: birthDateVal ?? "",
+      assignedRole: evalRes.resolvedTier,
+      assignedRoleLabel: formatTierLabel(evalRes.resolvedTier, false),
+    };
+
+    let createdUserId = "";
 
     if (isLocalDevDbMode()) {
       const existing = await execServiceQuery<{ id: string }>(
@@ -197,38 +401,36 @@ export async function POST(req: NextRequest) {
         return jsonNoStore({ error: `Staff ID "${body.staffCode}" is already assigned.` }, 409);
       }
 
-      const userId = crypto.randomUUID();
-      const rawToken = crypto.randomBytes(24).toString("base64url");
-      const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
-      const expiresAt = Date.now() + 1000 * 60 * 60 * 48;
-
+      createdUserId = crypto.randomUUID();
       await execServiceQuery(
         `INSERT INTO auth.users (id, email, encrypted_password, raw_user_meta_data)
          VALUES ($1, $2, '', $3::jsonb)`,
         [
-          userId,
+          createdUserId,
           email,
           JSON.stringify({
             full_name: body.fullName,
             staff_code: body.staffCode,
-            invite_token_hash: tokenHash,
-            invite_expires_at: expiresAt,
+            account_tier: evalRes.resolvedTier,
           }),
         ]
       );
 
       await execServiceQuery(
         `INSERT INTO public.profiles (
-           id, email, personal_email, full_name, role, is_active, is_main_admin,
-           staff_code, phone_number, address, govt_id_masked, govt_id_encrypted, birth_date, invited_by
+           id, email, personal_email, full_name, role, account_tier, permissions,
+           is_active, is_main_admin, staff_code, phone_number, address,
+           govt_id_masked, govt_id_encrypted, birth_date, invited_by, created_by, last_modified_by
          )
-         VALUES ($1, $2, $3, $4, $5, true, false, $6, $7, $8, $9, $10, $11::date, $12)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, true, false, $8, $9, $10, $11, $12, $13::date, $14, $14, $14)`,
         [
-          userId,
+          createdUserId,
           email,
           personalEmailVal,
           body.fullName,
-          body.role,
+          evalRes.resolvedRole,
+          evalRes.resolvedTier,
+          JSON.stringify(evalRes.resolvedPermissions),
           body.staffCode,
           body.phoneNumber,
           body.address,
@@ -238,94 +440,122 @@ export async function POST(req: NextRequest) {
           actor.id,
         ]
       );
+    } else {
+      const admin = createSupabaseAdminClient();
+      const { data: existingProf } = await admin
+        .from("profiles")
+        .select("id")
+        .ilike("email", email)
+        .limit(1)
+        .single();
+      if (existingProf) {
+        return jsonNoStore({ error: "A user with this email already exists" }, 409);
+      }
 
-      await writeSystemAudit(actor, "user.invite", "profiles", userId, null, {
+      const { data: dupStaff } = await admin
+        .from("profiles")
+        .select("id")
+        .ilike("staff_code", body.staffCode)
+        .limit(1)
+        .single();
+      if (dupStaff) {
+        return jsonNoStore({ error: `Staff ID "${body.staffCode}" is already assigned.` }, 409);
+      }
+
+      const { data: createdAuth, error: createErr } = await admin.auth.admin.createUser({
+        email,
+        email_confirm: true,
+        user_metadata: {
+          full_name: body.fullName,
+          role: evalRes.resolvedRole,
+          account_tier: evalRes.resolvedTier,
+          staff_code: body.staffCode,
+          invite_pending: true,
+        },
+      });
+      if (createErr || !createdAuth.user) {
+        return jsonNoStore({ error: createErr?.message || "Failed to create invited account" }, 400);
+      }
+      createdUserId = createdAuth.user.id;
+
+      const { error: profErr } = await admin.from("profiles").insert({
+        id: createdUserId,
         email,
         personal_email: personalEmailVal,
         full_name: body.fullName,
+        role: evalRes.resolvedRole,
+        account_tier: evalRes.resolvedTier,
+        permissions: evalRes.resolvedPermissions,
+        is_active: true,
+        is_main_admin: false,
         staff_code: body.staffCode,
-        role: body.role,
-        authorized_by_main_admin_totp: authorizedByMainAdminCode,
+        phone_number: body.phoneNumber,
+        address: body.address,
+        govt_id_masked: govtMasked,
+        govt_id_encrypted: govtEncrypted,
+        birth_date: birthDateVal,
+        invited_by: actor.id,
+        created_by: actor.id,
+        last_modified_by: actor.id,
       });
-
-      const invitePath = `/accept-invite?email=${encodeURIComponent(email)}&token=${encodeURIComponent(rawToken)}`;
-      return jsonNoStore(
-        {
-          user: {
-            id: userId,
-            email,
-            personal_email: personalEmailVal,
-            full_name: body.fullName,
-            role: body.role,
-            is_active: true,
-            is_main_admin: false,
-            staff_code: body.staffCode,
-            phone_number: body.phoneNumber,
-            address: body.address,
-            govt_id_masked: govtMasked,
-            birth_date: birthDateVal,
-            invite_pending: true,
-          },
-          invitePath,
-        },
-        201
-      );
+      if (profErr) {
+        await admin.auth.admin.deleteUser(createdUserId).catch(() => undefined);
+        return jsonNoStore({ error: profErr.message }, 400);
+      }
     }
 
-    const admin = createSupabaseAdminClient();
-    const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({
-      type: "invite",
+    const invite = await createInvitationRecord({
+      userId: createdUserId,
       email,
-      options: {
-        redirectTo: `${req.nextUrl.origin}/auth/callback?next=/update-password`,
-        data: { full_name: body.fullName, role: body.role, staff_code: body.staffCode },
-      },
+      assignedTier: evalRes.resolvedTier,
+      assignedPermissions: evalRes.resolvedPermissions,
+      prefillData: prefillPayload,
+      expiryHours: body.expiryHours,
+      createdBy: actor.id,
     });
 
-    if (linkErr || !linkData?.user) {
-      return jsonNoStore({ error: linkErr?.message || "Failed to invite user" }, 400);
-    }
-
-    const { error: profErr } = await admin.from("profiles").insert({
-      id: linkData.user.id,
+    await writeSystemAudit(actor, "user.invite_created", "profiles", createdUserId, null, {
+      invitation_id: invite.id,
       email,
       personal_email: personalEmailVal,
       full_name: body.fullName,
-      role: body.role,
-      is_active: true,
-      is_main_admin: false,
       staff_code: body.staffCode,
-      phone_number: body.phoneNumber,
-      address: body.address,
-      govt_id_masked: govtMasked,
-      govt_id_encrypted: govtEncrypted,
-      birth_date: birthDateVal,
-      invited_by: actor.id,
-    });
-    if (profErr) {
-      return jsonNoStore({ error: profErr.message }, 400);
-    }
-
-    await writeSystemAudit(actor, "user.invite", "profiles", linkData.user.id, null, {
-      email,
-      full_name: body.fullName,
-      staff_code: body.staffCode,
-      role: body.role,
+      role: evalRes.resolvedRole,
+      account_tier: evalRes.resolvedTier,
+      expiry_hours: invite.expiryHours,
+      expires_at: invite.expiresAt,
       authorized_by_main_admin_totp: authorizedByMainAdminCode,
     });
+
+    const invitePath = `/accept-invite?email=${encodeURIComponent(email)}&token=${encodeURIComponent(invite.rawToken)}`;
+    const inviteUrl = buildInvitationLink(resolveRequestOrigin(req), invite.rawToken, email);
 
     return jsonNoStore(
       {
         user: {
-          id: linkData.user.id,
+          id: createdUserId,
           email,
+          personal_email: personalEmailVal,
           full_name: body.fullName,
-          role: body.role,
+          role: evalRes.resolvedRole,
+          account_tier: evalRes.resolvedTier,
+          permissions: evalRes.resolvedPermissions,
           is_active: true,
           is_main_admin: false,
           staff_code: body.staffCode,
+          phone_number: body.phoneNumber,
+          address: body.address,
+          govt_id_masked: govtMasked,
+          birth_date: birthDateVal,
+          invite_pending: true,
+          invite_status: "pending",
+          inv_expires_at: invite.expiresAt,
         },
-        inviteUrl: linkData.properties?.action_link,
+        invitePath,
+        inviteUrl,
+        token: invite.rawToken,
+        expiresAt: invite.expiresAt,
+        expiryHours: invite.expiryHours,
       },
       201
     );

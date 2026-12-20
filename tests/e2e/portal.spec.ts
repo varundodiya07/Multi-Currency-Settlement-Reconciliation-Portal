@@ -16,7 +16,7 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
       });
       page.on("console", (msg) => {
         const text = msg.text();
-        if (text.includes("Failed to load resource: the server responded with a status of 40")) {
+        if (/Failed to load resource: the server responded with a status of 4(?:0\d|10)/.test(text)) {
           return;
         }
         if (
@@ -1162,6 +1162,182 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await expect(mainAdminCardInPromo.locator('button:has-text("Disable Access")')).toBeDisabled();
     await expect(mainAdminCardInPromo.locator('button:has-text("Delete")')).toBeDisabled();
     await promoContext.close();
+
+    // 9E. Invitation Token Security, Auto-Fill + Manual Token Fallback, Hierarchical Roles & Lineage Tree
+    await adminPage.goto("/admin/staff");
+    await adminPage.fill("#st-code", "SUP-201");
+    await adminPage.fill("#st-name", "Secondary Super Owner");
+    await adminPage.fill("#st-email", "super2@e2e.local");
+    await adminPage.fill("#st-phone", "+91 9000011111");
+    await adminPage.fill("#st-address", "Mumbai HQ");
+    await adminPage.selectOption("#st-role", "super_admin");
+    await adminPage.selectOption("#st-expiry-hours", "24");
+    await adminPage.fill('input[placeholder="Main Admin Login Password"]', "AdminStrongPass#2026");
+    await adminPage.fill('input[placeholder="Main Admin 10-Digit PIN"]', "9876543210");
+    await adminPage.fill('input[placeholder="Main Admin 6-Digit Auth Code"]', generateTotpCode(totpSecret));
+    await adminPage.click('button:has-text("Generate One-Time Invite")');
+
+    const supInviteUrl = (await adminPage.locator('[data-testid="generated-invite-link"]').textContent())!.trim();
+    const supToken = (await adminPage.locator('[data-testid="generated-invite-token"]').textContent())!.trim();
+    expect(supToken.length).toBeGreaterThanOrEqual(24);
+
+    // Resend keeps pending invitation active and displays refreshed token/link banner
+    const sup2Card = adminPage.locator("section div.p-4", { hasText: "super2@e2e.local" });
+    await expect(sup2Card).toContainText("Super Admin");
+    await expect(sup2Card).toContainText("Invite Pending");
+    await sup2Card.locator('button:has-text("Resend Invite")').click();
+    await expect(adminPage.locator("text=Invitation resent for super2@e2e.local").first()).toBeVisible();
+
+    // Secondary Super Admin opens invitation link -> creator details auto-fill & email is locked
+    const supContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const supPage = await supContext.newPage();
+    attachConsoleChecks(supPage, "sup2");
+    await supPage.goto("/login");
+    await expect(supPage.locator('a[href="/accept-invite"]')).toContainText("Activate Account");
+
+    await supPage.goto(supInviteUrl);
+    await expect(supPage.locator('[data-testid="verified-invite-banner"]')).toBeVisible();
+    await expect(supPage.locator('[data-testid="verified-invite-role"]')).toContainText("Super Admin");
+    await expect(supPage.locator("#inv-email")).toHaveValue("super2@e2e.local");
+    await expect(supPage.locator("#inv-email")).toHaveAttribute("readonly", "");
+    await expect(supPage.locator("#inv-staff-code")).toHaveValue("SUP-201");
+    await expect(supPage.locator("#inv-full-name")).toHaveValue("Secondary Super Owner");
+    await expect(supPage.locator("#inv-phone")).toHaveValue("+91 9000011111");
+    await expect(supPage.locator("#inv-address")).toHaveValue("Mumbai HQ");
+    await supPage.fill("#inv-pass", "SuperTwoStrong#2026");
+    await supPage.click('button:has-text("Activate Account")');
+    await expect(supPage).toHaveURL(/\/dashboard/);
+
+    // Single-use token replay must be rejected (410)
+    const replayStatus = await supPage.request.get(
+      `/api/auth/accept-invite?token=${encodeURIComponent(supToken)}`
+    );
+    expect(replayStatus.status()).toBe(410);
+
+    // Secondary Super Admin creates a Delegated Admin with restricted permissions (no can_create_admin, no can_view_audit)
+    await supPage.goto("/admin/staff");
+    await supPage.selectOption("#st-role", "admin");
+    await supPage.locator('label:has-text("Create Administrators") input[type="checkbox"]').uncheck();
+    await supPage.locator('label:has-text("View Audit Logs") input[type="checkbox"]').uncheck();
+    await supPage.fill("#st-code", "ADM-301");
+    await supPage.fill("#st-name", "Delegated Admin User");
+    await supPage.fill("#st-email", "deladmin@e2e.local");
+    await supPage.selectOption("#st-expiry-hours", "1");
+    await supPage.fill("#st-actor-password", "SuperTwoStrong#2026");
+    await supPage.click('button:has-text("Generate One-Time Invite")');
+
+    const delToken1 = (await supPage.locator('[data-testid="generated-invite-token"]').textContent())!.trim();
+    const delCard = supPage.locator("section div.p-4", { hasText: "deladmin@e2e.local" });
+    await expect(delCard).toContainText("Invite Pending");
+
+    // Revoke Invitation -> old token rejected cleanly -> Regenerate Invitation issues fresh single-use token
+    await delCard.locator('button:has-text("Revoke Invite")').click();
+    const revokeModal = supPage.locator('div[role="dialog"][aria-label="Revoke Invitation Token"]');
+    await expect(revokeModal).toBeVisible();
+    await revokeModal.locator("#revoke-invite-reason").fill("Security rotation test");
+    await revokeModal.locator('button:has-text("Confirm Revoke Invitation")').click();
+    await expect(revokeModal).toHaveCount(0);
+    await expect(delCard).toContainText("Invite Revoked");
+
+    const delContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const delPage = await delContext.newPage();
+    attachConsoleChecks(delPage, "del-admin");
+    await delPage.goto("/accept-invite");
+    await delPage.fill("#inv-token", delToken1);
+    await delPage.click("#inv-verify-token-btn");
+    await expect(delPage.locator('[data-testid="invite-lookup-error"]')).toContainText(/revoked/i);
+
+    await delCard.locator('button:has-text("Regenerate Invite")').click();
+    await expect(delCard).toContainText("Invite Pending");
+    const delToken2 = (await supPage.locator('[data-testid="generated-invite-token"]').textContent())!.trim();
+    expect(delToken2).not.toBe(delToken1);
+
+    // Manual token verification & activation fallback without link query parameters
+    await delPage.fill("#inv-token", delToken2);
+    await delPage.click("#inv-verify-token-btn");
+    await expect(delPage.locator('[data-testid="verified-invite-banner"]')).toBeVisible();
+    await expect(delPage.locator("#inv-email")).toHaveValue("deladmin@e2e.local");
+    await expect(delPage.locator("#inv-staff-code")).toHaveValue("ADM-301");
+    await expect(delPage.locator("#inv-full-name")).toHaveValue("Delegated Admin User");
+    await delPage.fill("#inv-pass", "DelAdminStrong#2026");
+    await delPage.click('button:has-text("Activate Account")');
+    await expect(delPage).toHaveURL(/\/dashboard/);
+
+    // Delegated Admin cannot escalate role, create Super Admin/Admin, or read Audit Logs, but CAN create Staff
+    await delPage.goto("/admin/staff");
+    await expect(delPage.locator('#st-role option[value="super_admin"]')).toHaveCount(0);
+    await expect(delPage.locator('#st-role option[value="admin"]')).toHaveCount(0);
+
+    const escalationStatuses = await delPage.evaluate(async () => {
+      const mkSup = await fetch("/api/admin/staff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          staffCode: "ESC-1",
+          fullName: "Blocked Super",
+          email: "blocksup@e2e.local",
+          accountTier: "super_admin",
+          adminPassword: "DelAdminStrong#2026",
+        }),
+      }).then((r) => r.status);
+      const mkAdm = await fetch("/api/admin/staff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          staffCode: "ESC-2",
+          fullName: "Blocked Admin",
+          email: "blockadm@e2e.local",
+          accountTier: "admin",
+          adminPassword: "DelAdminStrong#2026",
+        }),
+      }).then((r) => r.status);
+      const auditGet = await fetch("/api/admin/audit").then((r) => r.status);
+      return { mkSup, mkAdm, auditGet };
+    });
+    expect(escalationStatuses.mkSup).toBe(403);
+    expect(escalationStatuses.mkAdm).toBe(403);
+    expect(escalationStatuses.auditGet).toBe(403);
+
+    await delPage.fill("#st-code", "STF-401");
+    await delPage.fill("#st-name", "Tier Three Staff");
+    await delPage.fill("#st-email", "tier3staff@e2e.local");
+    await delPage.selectOption("#st-role", "staff");
+    await delPage.click('button:has-text("Generate One-Time Invite")');
+    const tier3InviteUrl = (await delPage.locator('[data-testid="generated-invite-link"]').textContent())!.trim();
+
+    const tier3Context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const tier3Page = await tier3Context.newPage();
+    attachConsoleChecks(tier3Page, "tier3-staff");
+    await tier3Page.goto(tier3InviteUrl);
+    await expect(tier3Page.locator("#inv-staff-code")).toHaveValue("STF-401");
+    await tier3Page.fill("#inv-pass", "TierThreeStrong#2026");
+    await tier3Page.click('button:has-text("Activate Account")');
+    await expect(tier3Page).toHaveURL(/\/data-entry/);
+
+    // Staff Profile Dialog displays Created By, Invitation Status, Permissions, and Creation Lineage
+    await tier3Page.click('[data-testid="island-tab-user"]');
+    await tier3Page.click('button[role="menuitem"]:has-text("My Profile")');
+    const tier3ProfileDialog = tier3Page.locator('div[role="dialog"][aria-label="Account Profile, Sessions and Security"]');
+    await expect(tier3ProfileDialog).toContainText("Delegated Admin User");
+    await expect(tier3ProfileDialog).toContainText(/activated/i);
+    await expect(tier3ProfileDialog).toContainText("Secondary Super Owner");
+    await tier3ProfileDialog.locator('button[aria-label="Close profile dialog"]').click();
+
+    // Main Admin opens User Details & Creation Hierarchy Modal -> confirms full lineage Main -> SUP-201 -> ADM-301 -> STF-401
+    await adminPage.reload();
+    const sup2CardReloaded = adminPage.locator("section div.p-4", { hasText: "super2@e2e.local" });
+    await sup2CardReloaded.locator('button:has-text("User Details & History")').click();
+    const hierarchyModal = adminPage.locator('div[role="dialog"][aria-label="User Details and Creation Hierarchy"]');
+    await expect(hierarchyModal).toBeVisible();
+    await expect(hierarchyModal).toContainText("Secondary Super Owner");
+    await expect(hierarchyModal).toContainText("Delegated Admin User");
+    await expect(hierarchyModal).toContainText("Tier Three Staff");
+    await expect(hierarchyModal).toContainText("auth.invite_activated");
+    await hierarchyModal.locator('button[aria-label="Close User Details"]').click();
+
+    await tier3Context.close();
+    await delContext.close();
+    await supContext.close();
 
     // Return to Main Admin Settings -> Unlock Danger Zone -> Run Full 3-Step Wipe with latest totpSecret
     await adminPage.goto("/admin/settings");

@@ -25,6 +25,10 @@ import type { SessionUser } from "@/lib/types";
 import type { IslandSnapEdge } from "@/lib/client/island-position";
 import type { useIslandPosition } from "@/lib/client/use-island-position";
 import { getSupabaseBrowserClient } from "@/lib/client/supabase-browser";
+import {
+  UserDetailsHierarchyPanel,
+  type UserHierarchyDetailsPayload,
+} from "@/components/auth/UserDetailsHierarchyPanel";
 
 export type UserDialogKind =
   | "profile"
@@ -50,6 +54,19 @@ interface SessionsApiResponse {
     govt_id_masked: string | null;
     birth_date: string | null;
     created_at: string;
+  } | null;
+  hierarchy?: {
+    account_tier: UserHierarchyDetailsPayload["profile"]["account_tier"];
+    account_tier_label: string;
+    permissions: UserHierarchyDetailsPayload["profile"]["permissions"];
+    activated_at: string | null;
+    updated_at: string;
+    createdBy: UserHierarchyDetailsPayload["createdBy"];
+    lastModifiedBy: UserHierarchyDetailsPayload["lastModifiedBy"];
+    latestInvitation: UserHierarchyDetailsPayload["latestInvitation"];
+    lastLogin: UserHierarchyDetailsPayload["lastLogin"];
+    creationAncestors: UserHierarchyDetailsPayload["creationAncestors"];
+    createdDescendants: UserHierarchyDetailsPayload["createdDescendants"];
   } | null;
   activeSessions?: Array<{
     id: string;
@@ -741,8 +758,10 @@ export function UserSecurityDialogs({
               <div>
                 <p className="text-[11px] text-slate-500">Role &amp; Authority</p>
                 <p className="font-semibold text-slate-900">
-                  {profile?.role?.toUpperCase() || user.role.toUpperCase()}
-                  {profile?.is_main_admin ? " (Main Admin)" : ""}
+                  {data?.hierarchy?.account_tier_label ||
+                    profile?.role?.toUpperCase() ||
+                    user.role.toUpperCase()}
+                  {profile?.is_main_admin ? " (Owner)" : ""}
                 </p>
               </div>
               <div>
@@ -833,6 +852,46 @@ export function UserSecurityDialogs({
                 </span>
               )}
             </div>
+
+            {profile && data?.hierarchy ? (
+              <div className="pt-1 border-t border-slate-200">
+                <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-teal-700">
+                  Creation Record, Permissions, Invitation Status &amp; Lineage
+                </p>
+                <UserDetailsHierarchyPanel
+                  showAuditTrail={false}
+                  details={{
+                    profile: {
+                      id: profile.id,
+                      email: profile.email,
+                      personal_email: profile.personal_email ?? "",
+                      full_name: profile.full_name,
+                      role: profile.role === "admin" ? "admin" : "staff",
+                      account_tier: data.hierarchy.account_tier,
+                      account_tier_label: data.hierarchy.account_tier_label,
+                      permissions: data.hierarchy.permissions,
+                      is_active: true,
+                      is_main_admin: profile.is_main_admin,
+                      staff_code: profile.staff_code,
+                      phone_number: profile.phone_number ?? "",
+                      address: profile.address ?? "",
+                      govt_id_masked: profile.govt_id_masked ?? "",
+                      birth_date: profile.birth_date,
+                      disabled_at: null,
+                      created_at: profile.created_at,
+                      activated_at: data.hierarchy.activated_at,
+                      updated_at: data.hierarchy.updated_at || profile.created_at,
+                    },
+                    createdBy: data.hierarchy.createdBy,
+                    lastModifiedBy: data.hierarchy.lastModifiedBy,
+                    latestInvitation: data.hierarchy.latestInvitation,
+                    lastLogin: data.hierarchy.lastLogin,
+                    creationAncestors: data.hierarchy.creationAncestors,
+                    createdDescendants: data.hierarchy.createdDescendants,
+                  }}
+                />
+              </div>
+            ) : null}
           </div>
         ) : profileTab === "sessions" ? (
           <div className="space-y-3">

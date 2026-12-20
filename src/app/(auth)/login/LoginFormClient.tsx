@@ -283,7 +283,7 @@ export function LoginFormClient({ initialError }: { initialError?: string }) {
           href="/accept-invite"
           className="font-semibold text-[#0B3AE6] hover:text-[#082FC0] hover:underline"
         >
-          Activate account
+          Activate Account
         </Link>
       </div>
     </AuthBackdropShell>

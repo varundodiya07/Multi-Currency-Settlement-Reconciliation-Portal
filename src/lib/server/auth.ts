@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import type { SessionUser, UserRole } from "@/lib/types";
+import { normalizePermissions, resolveAccountTier } from "@/lib/domain/permissions";
 import { decryptSensitiveValue } from "./crypto";
 import { getPersistentLocalSecret, getSupabaseEnv, isLocalDevDbMode } from "./runtime";
 import { execServiceQuery } from "./local-pg";
@@ -206,15 +207,25 @@ export async function getSessionUser(): Promise<{ user: SessionUser | null; disa
       role: UserRole;
       is_active: boolean;
       is_main_admin: boolean;
+      account_tier: string | null;
+      permissions: Record<string, unknown> | null;
       staff_code: string | null;
     }>(
-      `SELECT id, email, full_name, role, is_active, COALESCE(is_main_admin, false) AS is_main_admin, staff_code
+      `SELECT id, email, full_name, role, is_active, COALESCE(is_main_admin, false) AS is_main_admin,
+              account_tier, permissions, staff_code
        FROM public.profiles WHERE id = $1 LIMIT 1`,
       [parsed.userId]
     );
     const row = res.rows[0];
     if (!row) return { user: null, disabled: false };
     if (!row.is_active) return { user: null, disabled: true };
+
+    const tier = resolveAccountTier({
+      role: row.role,
+      is_main_admin: Boolean(row.is_main_admin),
+      account_tier: row.account_tier,
+    });
+    const perms = normalizePermissions(tier, row.permissions);
 
     return {
       user: {
@@ -224,6 +235,9 @@ export async function getSessionUser(): Promise<{ user: SessionUser | null; disa
         role: row.role,
         isActive: row.is_active,
         isMainAdmin: Boolean(row.is_main_admin),
+        isSuperAdmin: tier === "super_admin",
+        accountTier: tier,
+        permissions: perms,
         staffCode: row.staff_code ?? null,
       },
       disabled: false,
@@ -244,7 +258,7 @@ export async function getSessionUser(): Promise<{ user: SessionUser | null; disa
   const admin = createSupabaseAdminClient();
   const { data: profile } = await admin
     .from("profiles")
-    .select("id, email, full_name, role, is_active, is_main_admin, staff_code")
+    .select("id, email, full_name, role, is_active, is_main_admin, account_tier, permissions, staff_code")
     .eq("id", authUser.id)
     .single();
 
@@ -271,6 +285,16 @@ export async function getSessionUser(): Promise<{ user: SessionUser | null; disa
     }
   }
 
+  const cloudTier = resolveAccountTier({
+    role: profile.role as UserRole,
+    is_main_admin: Boolean(profile.is_main_admin),
+    account_tier: (profile.account_tier as string | null) ?? null,
+  });
+  const cloudPerms = normalizePermissions(
+    cloudTier,
+    (profile.permissions as Record<string, unknown> | null) ?? null
+  );
+
   return {
     user: {
       id: profile.id,
@@ -279,6 +303,9 @@ export async function getSessionUser(): Promise<{ user: SessionUser | null; disa
       role: profile.role as UserRole,
       isActive: Boolean(profile.is_active),
       isMainAdmin: Boolean(profile.is_main_admin),
+      isSuperAdmin: cloudTier === "super_admin",
+      accountTier: cloudTier,
+      permissions: cloudPerms,
       staffCode: (profile.staff_code as string | null) ?? null,
     },
     disabled: false,

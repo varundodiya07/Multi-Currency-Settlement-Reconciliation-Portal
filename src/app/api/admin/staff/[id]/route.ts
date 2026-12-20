@@ -2,6 +2,11 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { maskIdNumber } from "@/lib/domain/utr";
 import {
+  evaluateRoleAssignment,
+  normalizePermissions,
+  resolveAccountTier,
+} from "@/lib/domain/permissions";
+import {
   assertMainAdminOrSensitiveApproval,
   isMainAdminTotpEnabled,
   readMasterPinHash,
@@ -19,6 +24,20 @@ import { createSupabaseAdminClient } from "@/lib/server/supabase";
 
 const UpdateStaffSchema = z.object({
   role: z.enum(["admin", "staff"]).optional(),
+  accountTier: z.enum(["super_admin", "admin", "staff"]).optional(),
+  permissions: z
+    .object({
+      can_create_super_admin: z.boolean().optional(),
+      can_create_admin: z.boolean().optional(),
+      can_create_staff: z.boolean().optional(),
+      can_manage_invitations: z.boolean().optional(),
+      can_manage_roles: z.boolean().optional(),
+      can_view_audit: z.boolean().optional(),
+      can_manage_settings: z.boolean().optional(),
+      can_enter_transactions: z.boolean().optional(),
+      can_log_chargebacks: z.boolean().optional(),
+    })
+    .optional(),
   isActive: z.boolean().optional(),
   fullName: z.string().trim().min(2).max(120).optional(),
   newEmail: z.string().trim().email("Enter a valid new email address").optional(),
@@ -101,6 +120,8 @@ export async function PATCH(
       personal_email: string;
       full_name: string;
       role: "admin" | "staff";
+      account_tier: string | null;
+      permissions: Record<string, unknown> | null;
       is_active: boolean;
       is_main_admin: boolean;
       staff_code: string | null;
@@ -113,7 +134,8 @@ export async function PATCH(
 
     if (isLocalDevDbMode()) {
       const prevRes = await execServiceQuery<PrevProfileRow>(
-        `SELECT id, email, COALESCE(personal_email, '') AS personal_email, full_name, role, is_active,
+        `SELECT id, email, COALESCE(personal_email, '') AS personal_email, full_name, role,
+                account_tier, permissions, is_active,
                 COALESCE(is_main_admin, false) AS is_main_admin,
                 staff_code, phone_number, address, govt_id_masked, birth_date::text AS birth_date
          FROM public.profiles WHERE id = $1 LIMIT 1`,
@@ -125,7 +147,7 @@ export async function PATCH(
       const { data, error } = await admin
         .from("profiles")
         .select(
-          "id, email, personal_email, full_name, role, is_active, is_main_admin, staff_code, phone_number, address, govt_id_masked, birth_date"
+          "id, email, personal_email, full_name, role, account_tier, permissions, is_active, is_main_admin, staff_code, phone_number, address, govt_id_masked, birth_date"
         )
         .eq("id", id)
         .single();
@@ -158,23 +180,59 @@ export async function PATCH(
       }
     }
 
+    const prevTier = resolveAccountTier(prev);
+    if (prevTier === "super_admin" && !prev.is_main_admin && !actor.isMainAdmin && !actor.isSuperAdmin) {
+      return jsonNoStore(
+        { error: "Forbidden: Only a Super Admin can modify another Super Admin account." },
+        403
+      );
+    }
+
+    const requestedTier =
+      body.accountTier ??
+      (body.role !== undefined
+        ? body.role === "admin"
+          ? prevTier === "super_admin"
+            ? "super_admin"
+            : "admin"
+          : "staff"
+        : prevTier);
+
+    const roleChangeRequested = requestedTier !== prevTier || body.permissions !== undefined;
     let approvedByMainAdminTotp = false;
 
-    // Strict 3-credential escalation gate for promoting Staff -> Admin
-    if (prev.role === "staff" && body.role === "admin") {
-      if (!actor.isMainAdmin) {
+    const evalRole = evaluateRoleAssignment(
+      actor,
+      requestedTier,
+      body.permissions ?? (requestedTier === prevTier ? prev.permissions : null)
+    );
+    if (roleChangeRequested && !evalRole.allowed) {
+      return jsonNoStore({ error: evalRole.reason }, 403);
+    }
+
+    // Strict 3-credential escalation gate when Main Admin promotes Staff -> Admin/Super Admin
+    if (prev.role === "staff" && (body.role === "admin" || requestedTier !== "staff")) {
+      if (!actor.isMainAdmin && !actor.isSuperAdmin && !actor.permissions?.can_create_admin) {
         return jsonNoStore(
-          { error: "Forbidden: Only the Main Admin can promote Staff to Administrator." },
+          { error: "Forbidden: Your assigned permissions do not permit promoting Staff to Administrator." },
           403
         );
       }
-      const failRes = await verifyMainAdminThreeFactors(
-        actor,
-        body,
-        "Promoting Staff to Admin"
-      );
-      if (failRes) return failRes;
-      approvedByMainAdminTotp = true;
+      if (actor.isMainAdmin) {
+        const failRes = await verifyMainAdminThreeFactors(
+          actor,
+          body,
+          "Promoting Staff to Admin"
+        );
+        if (failRes) return failRes;
+        approvedByMainAdminTotp = true;
+      } else {
+        const check = await assertMainAdminOrSensitiveApproval(
+          actor,
+          req.headers.get("x-main-admin-totp")
+        );
+        approvedByMainAdminTotp = check.approvedByMainAdminTotp;
+      }
     } else if (body.newEmail !== undefined) {
       if (!prev.is_main_admin || !actor.isMainAdmin || actor.id !== prev.id) {
         return jsonNoStore(
@@ -225,7 +283,17 @@ export async function PATCH(
     }
     const nextPersonalEmail =
       body.personalEmail !== undefined ? body.personalEmail.toLowerCase() : prev.personal_email;
-    const nextRole = body.role ?? prev.role;
+    const nextRole = roleChangeRequested ? evalRole.resolvedRole : prev.role;
+    const nextTier = prev.is_main_admin
+      ? "super_admin"
+      : roleChangeRequested
+      ? evalRole.resolvedTier
+      : prevTier;
+    const nextPermissions = prev.is_main_admin
+      ? normalizePermissions("super_admin")
+      : roleChangeRequested
+      ? evalRole.resolvedPermissions
+      : normalizePermissions(prevTier, prev.permissions);
     const nextActive = body.isActive ?? prev.is_active;
     const nextName = body.fullName ?? prev.full_name;
     const nextStaffCode = body.staffCode !== undefined ? body.staffCode : prev.staff_code;
@@ -265,14 +333,17 @@ export async function PATCH(
       if (nextGovtEncrypted !== undefined) {
         await execServiceQuery(
           `UPDATE public.profiles
-           SET email = $1, personal_email = $2, role = $3, is_active = $4, full_name = $5, disabled_at = $6,
-               staff_code = $7, phone_number = $8, address = $9, birth_date = $10::date,
-               govt_id_masked = $11, govt_id_encrypted = $12, updated_at = now()
-           WHERE id = $13`,
+           SET email = $1, personal_email = $2, role = $3, account_tier = $4, permissions = $5::jsonb,
+               is_active = $6, full_name = $7, disabled_at = $8,
+               staff_code = $9, phone_number = $10, address = $11, birth_date = $12::date,
+               govt_id_masked = $13, govt_id_encrypted = $14, last_modified_by = $15, updated_at = now()
+           WHERE id = $16`,
           [
             nextEmail,
             nextPersonalEmail,
             nextRole,
+            nextTier,
+            JSON.stringify(nextPermissions),
             nextActive,
             nextName,
             disabledAt,
@@ -282,20 +353,24 @@ export async function PATCH(
             nextBirthDate,
             nextGovtMasked,
             nextGovtEncrypted,
+            actor.id,
             id,
           ]
         );
       } else {
         await execServiceQuery(
           `UPDATE public.profiles
-           SET email = $1, personal_email = $2, role = $3, is_active = $4, full_name = $5, disabled_at = $6,
-               staff_code = $7, phone_number = $8, address = $9, birth_date = $10::date,
-               updated_at = now()
-           WHERE id = $11`,
+           SET email = $1, personal_email = $2, role = $3, account_tier = $4, permissions = $5::jsonb,
+               is_active = $6, full_name = $7, disabled_at = $8,
+               staff_code = $9, phone_number = $10, address = $11, birth_date = $12::date,
+               last_modified_by = $13, updated_at = now()
+           WHERE id = $14`,
           [
             nextEmail,
             nextPersonalEmail,
             nextRole,
+            nextTier,
+            JSON.stringify(nextPermissions),
             nextActive,
             nextName,
             disabledAt,
@@ -303,6 +378,7 @@ export async function PATCH(
             nextPhone,
             nextAddress,
             nextBirthDate,
+            actor.id,
             id,
           ]
         );
@@ -323,6 +399,8 @@ export async function PATCH(
           email: nextEmail,
           personal_email: nextPersonalEmail,
           role: nextRole,
+          account_tier: nextTier,
+          permissions: nextPermissions,
           is_active: nextActive,
           full_name: nextName,
           disabled_at: disabledAt,
@@ -331,6 +409,7 @@ export async function PATCH(
           address: nextAddress,
           birth_date: nextBirthDate,
           govt_id_masked: nextGovtMasked,
+          last_modified_by: actor.id,
           ...(nextGovtEncrypted !== undefined ? { govt_id_encrypted: nextGovtEncrypted } : {}),
         })
         .eq("id", id);
@@ -343,15 +422,17 @@ export async function PATCH(
       }
     }
 
-    if (nextRole !== prev.role) {
+    if (nextRole !== prev.role || nextTier !== prevTier || body.permissions !== undefined) {
       await writeSystemAudit(
         actor,
         "user.role_change",
         "profiles",
         id,
-        { role: prev.role, email: prev.email },
+        { role: prev.role, account_tier: prevTier, email: prev.email },
         {
           role: nextRole,
+          account_tier: nextTier,
+          permissions: nextPermissions,
           email: prev.email,
           authorized_by_main_admin_totp: approvedByMainAdminTotp,
         }
@@ -415,6 +496,8 @@ export async function PATCH(
         personal_email: nextPersonalEmail,
         full_name: nextName,
         role: nextRole,
+        account_tier: nextTier,
+        permissions: nextPermissions,
         is_active: nextActive,
         is_main_admin: prev.is_main_admin,
         staff_code: nextStaffCode,

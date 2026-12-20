@@ -26,6 +26,12 @@ import { detectSuspiciousTransactions, matchBankStatementLines } from "@/lib/dom
 import { generateBackupCodes, generateTotpCode, generateTotpSecret, hashOtpValue, verifyTotpCode } from "@/lib/server/totp";
 import { classifyNotificationCategory } from "@/lib/server/notifications";
 import {
+  DEFAULT_TIER_PERMISSIONS,
+  evaluateRoleAssignment,
+  normalizePermissions,
+  resolveAccountTier,
+} from "@/lib/domain/permissions";
+import {
   clampIslandPosition,
   computeSubmenuPlacement,
   getDefaultIslandPosition,
@@ -359,5 +365,70 @@ describe("File Magic Bytes & WhatsApp Redaction", () => {
     expect(classifyNotificationCategory("chargeback_deadline")).toBe("chargeback");
     expect(classifyNotificationCategory("security_alert")).toBe("security");
     expect(classifyNotificationCategory("digest_ok")).toBe("system");
+  });
+
+  it("enforces strict role hierarchy & permission delegation bounds across Super Admin, Admin, and Staff", () => {
+    expect(resolveAccountTier({ role: "staff", account_tier: "super_admin" })).toBe("staff");
+    expect(resolveAccountTier({ role: "admin", is_main_admin: true, account_tier: "admin" })).toBe("super_admin");
+    expect(resolveAccountTier({ role: "admin", account_tier: "super_admin" })).toBe("super_admin");
+    expect(resolveAccountTier({ role: "admin", account_tier: "admin" })).toBe("admin");
+
+    const sanitizedAdmin = normalizePermissions("admin", {
+      can_create_super_admin: true,
+      can_create_admin: true,
+    });
+    expect(sanitizedAdmin.can_create_super_admin).toBe(false);
+    expect(sanitizedAdmin.can_create_admin).toBe(true);
+
+    // Super Admin can create Super Admin, delegated Admin, and Staff
+    const superActor = {
+      role: "admin" as const,
+      isMainAdmin: false,
+      accountTier: "super_admin" as const,
+      permissions: DEFAULT_TIER_PERMISSIONS.super_admin,
+    };
+    expect(evaluateRoleAssignment(superActor, "super_admin").allowed).toBe(true);
+    expect(evaluateRoleAssignment(superActor, "admin").allowed).toBe(true);
+    expect(evaluateRoleAssignment(superActor, "staff").allowed).toBe(true);
+
+    // Delegated Admin without can_create_admin can only create Staff
+    const staffOnlyAdmin = {
+      role: "admin" as const,
+      isMainAdmin: false,
+      accountTier: "admin" as const,
+      permissions: { ...DEFAULT_TIER_PERMISSIONS.admin, can_create_admin: false, can_create_staff: true },
+    };
+    expect(evaluateRoleAssignment(staffOnlyAdmin, "staff").allowed).toBe(true);
+    expect(evaluateRoleAssignment(staffOnlyAdmin, "admin").allowed).toBe(false);
+    expect(evaluateRoleAssignment(staffOnlyAdmin, "super_admin").allowed).toBe(false);
+
+    // Delegated Admin with can_create_admin cannot create Super Admin OR escalate permissions above own authority
+    const delegatedAdmin = {
+      role: "admin" as const,
+      isMainAdmin: false,
+      accountTier: "admin" as const,
+      permissions: {
+        ...DEFAULT_TIER_PERMISSIONS.admin,
+        can_create_admin: true,
+        can_view_audit: false,
+        can_manage_roles: false,
+      },
+    };
+    expect(evaluateRoleAssignment(delegatedAdmin, "super_admin").allowed).toBe(false);
+    expect(
+      evaluateRoleAssignment(delegatedAdmin, "admin", {
+        can_create_staff: true,
+        can_view_audit: true,
+      }).allowed
+    ).toBe(false);
+    const boundedAdminRes = evaluateRoleAssignment(delegatedAdmin, "admin", {
+      can_create_staff: true,
+      can_view_audit: false,
+    });
+    expect(boundedAdminRes.allowed).toBe(true);
+    expect(boundedAdminRes.resolvedPermissions.can_create_super_admin).toBe(false);
+
+    // Staff cannot create any user role
+    expect(evaluateRoleAssignment({ role: "staff" }, "staff").allowed).toBe(false);
   });
 });

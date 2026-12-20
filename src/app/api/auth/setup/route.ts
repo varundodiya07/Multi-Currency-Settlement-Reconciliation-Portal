@@ -11,7 +11,7 @@ import {
   recordUserSession,
 } from "@/lib/server/auth";
 import { encryptSensitiveValue } from "@/lib/server/crypto";
-import { handleApiError, jsonNoStore, rateLimitedResponse } from "@/lib/server/http";
+import { handleApiError, isHttpsRequest, jsonNoStore, rateLimitedResponse } from "@/lib/server/http";
 import { enqueueLocalPgTask } from "@/lib/server/local-pg";
 import { checkRateLimit, getClientIp, resetRateLimit } from "@/lib/server/rate-limit";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
@@ -107,14 +107,25 @@ export async function POST(req: NextRequest) {
 
           await tx.query(
             `INSERT INTO public.profiles (
-               id, email, full_name, role, is_active, is_main_admin,
-               staff_code, phone_number, address, govt_id_masked, govt_id_encrypted, birth_date
+               id, email, full_name, role, account_tier, permissions, is_active, is_main_admin,
+               staff_code, phone_number, address, govt_id_masked, govt_id_encrypted, birth_date, activated_at
              )
-             VALUES ($1, $2, $3, 'admin', true, true, $4, $5, $6, $7, $8, $9::date)`,
+             VALUES ($1, $2, $3, 'admin', 'super_admin', $4::jsonb, true, true, $5, $6, $7, $8, $9, $10::date, now())`,
             [
               userId,
               email,
               body.fullName,
+              JSON.stringify({
+                can_create_super_admin: true,
+                can_create_admin: true,
+                can_create_staff: true,
+                can_manage_invitations: true,
+                can_manage_roles: true,
+                can_view_audit: true,
+                can_manage_settings: true,
+                can_enter_transactions: true,
+                can_log_chargebacks: true,
+              }),
               staffCode,
               body.phoneNumber,
               body.address,
@@ -174,7 +185,7 @@ export async function POST(req: NextRequest) {
         httpOnly: true,
         sameSite: "lax",
         path: "/",
-        secure: process.env.NODE_ENV === "production",
+        secure: isHttpsRequest(req),
         maxAge: 60 * 60 * 12,
       });
       return res;
@@ -203,6 +214,18 @@ export async function POST(req: NextRequest) {
       email,
       full_name: body.fullName,
       role: "admin",
+      account_tier: "super_admin",
+      permissions: {
+        can_create_super_admin: true,
+        can_create_admin: true,
+        can_create_staff: true,
+        can_manage_invitations: true,
+        can_manage_roles: true,
+        can_view_audit: true,
+        can_manage_settings: true,
+        can_enter_transactions: true,
+        can_log_chargebacks: true,
+      },
       is_active: true,
       is_main_admin: true,
       staff_code: staffCode,
@@ -211,6 +234,7 @@ export async function POST(req: NextRequest) {
       govt_id_masked: govtIdMasked,
       govt_id_encrypted: govtIdEncrypted,
       birth_date: body.birthDate,
+      activated_at: new Date().toISOString(),
     });
 
     if (profErr) {

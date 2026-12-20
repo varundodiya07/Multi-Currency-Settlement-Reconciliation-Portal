@@ -9,5 +9,12 @@ export default async function StaffManagementPage() {
   if (disabled) redirect("/login?error=account_disabled");
   if (!user) redirect("/login");
   if (user.role !== "admin") redirect("/data-entry");
-  return <StaffAdminClient currentUserId={user.id} currentUserIsMainAdmin={user.isMainAdmin} />;
+  return (
+    <StaffAdminClient
+      currentUserId={user.id}
+      currentUserIsMainAdmin={user.isMainAdmin}
+      currentUserIsSuperAdmin={Boolean(user.isSuperAdmin || user.isMainAdmin)}
+      currentUserPermissions={user.permissions}
+    />
+  );
 }
