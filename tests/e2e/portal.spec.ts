@@ -468,6 +468,12 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await adminPage.locator("tr", { hasText: "000125" }).first().locator('button:has-text("Mark Deducted")').click();
     await expect(adminPage.locator("tr", { hasText: "000125" }).first()).toContainText("Deducted from Merchant");
     await adminPage.locator("tr", { hasText: "000125" }).first().locator('button:has-text("Won / Reversed")').click();
+    await expect(
+      adminPage
+        .locator("tr", { hasText: "000125" })
+        .first()
+        .locator('button:has-text("Won / Reversed")')
+    ).toHaveCount(0);
     await expect(adminPage.locator("tr", { hasText: "000125" }).first()).toContainText("Won / Reversed");
 
     // Verify Admin can inspect full dispute timeline history
