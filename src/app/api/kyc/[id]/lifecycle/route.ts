@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { assertMainAdminOrSensitiveApproval, requireAdmin } from "@/lib/server/auth";
-import { writeSystemAudit } from "@/lib/server/db";
+import { emitRealtimeSignal, writeSystemAudit } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { queryWithActor } from "@/lib/server/local-pg";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
@@ -55,6 +55,7 @@ export async function POST(
       await writeSystemAudit(actor, `kyc.${body.action}`, "kyc_records", id, null, {
         full_legal_name: data.full_legal_name,
       });
+      await emitRealtimeSignal(["kyc", "entities", "audit"], id, body.action);
       return jsonNoStore({ ok: true, action: body.action });
     }
 
@@ -87,6 +88,7 @@ export async function POST(
     }
 
     await writeSystemAudit(actor, "kyc.delete", "kyc_records", id, null, { permanent: true });
+    await emitRealtimeSignal(["kyc", "entities", "audit"], id, "delete");
     return jsonNoStore({ ok: true, action: "delete" });
   } catch (err) {
     return handleApiError(err);

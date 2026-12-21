@@ -6,6 +6,40 @@ import { createSupabaseAdminClient, createSupabaseServerClient } from "./supabas
 import { broadcastLocalRealtimeSignal } from "./realtime-bus";
 
 /**
+ * Broadcast sanitized realtime invalidation topics across BOTH Local SSE and
+ * Supabase Cloud Postgres Changes without failing the primary transaction if
+ * realtime delivery encounters a transient error.
+ */
+export async function emitRealtimeSignal(
+  topics: string[],
+  recordId: string,
+  eventType: string
+): Promise<void> {
+  const uniqueTopics = Array.from(new Set(topics.map((t) => t.trim()).filter(Boolean)));
+  if (uniqueTopics.length === 0) return;
+
+  if (isLocalDevDbMode()) {
+    for (const topic of uniqueTopics) {
+      broadcastLocalRealtimeSignal(topic, eventType, recordId);
+    }
+    return;
+  }
+
+  try {
+    const admin = createSupabaseAdminClient();
+    await admin.from("realtime_signals").insert(
+      uniqueTopics.map((topic) => ({
+        topic,
+        record_id: recordId,
+        event_type: eventType,
+      }))
+    );
+  } catch {
+    // Realtime emission is best-effort after commit
+  }
+}
+
+/**
  * Call a PostgreSQL function using either the authenticated Supabase SSR client
  * (preserving auth.uid() & RLS) or local PGlite with SET LOCAL ROLE authenticated.
  */

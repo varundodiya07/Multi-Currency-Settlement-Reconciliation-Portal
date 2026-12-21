@@ -19,7 +19,7 @@ import {
   verifyUserAccountPassword,
 } from "@/lib/server/auth";
 import { encryptSensitiveValue } from "@/lib/server/crypto";
-import { writeSystemAudit } from "@/lib/server/db";
+import { emitRealtimeSignal, writeSystemAudit } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { execServiceQuery } from "@/lib/server/local-pg";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
@@ -435,6 +435,16 @@ export async function PATCH(
           );
         }
       }
+      if (nextActive !== prev.is_active) {
+        if (!nextActive) {
+          await execServiceQuery(
+            `UPDATE public.user_sessions
+             SET revoked_at = now()
+             WHERE user_id = $1 AND revoked_at IS NULL`,
+            [id]
+          );
+        }
+      }
     } else {
       const admin = createSupabaseAdminClient();
       if (nextEmail !== prev.email) {
@@ -491,6 +501,13 @@ export async function PATCH(
         await admin.auth.admin.updateUserById(id, {
           ban_duration: nextActive ? "none" : "876600h",
         });
+        if (!nextActive) {
+          await admin
+            .from("user_sessions")
+            .update({ revoked_at: new Date().toISOString() })
+            .eq("user_id", id)
+            .is("revoked_at", null);
+        }
       }
     }
 
@@ -573,6 +590,8 @@ export async function PATCH(
         }
       );
     }
+
+    await emitRealtimeSignal(["profiles", "user_invitations", "audit"], id, "user_update");
 
     return jsonNoStore({
       user: {
@@ -672,6 +691,7 @@ export async function DELETE(
         { email: target.email, role: target.role },
         { authorized_by_main_admin_totp: approvedByMainAdminTotp }
       );
+      await emitRealtimeSignal(["profiles", "user_invitations", "audit"], id, "user_delete");
       return jsonNoStore({ deleted: true, id });
     }
 
@@ -710,6 +730,7 @@ export async function DELETE(
       { email: target.email, role: target.role },
       { authorized_by_main_admin_totp: approvedByMainAdminTotp }
     );
+    await emitRealtimeSignal(["profiles", "user_invitations", "audit"], id, "user_delete");
     return jsonNoStore({ deleted: true, id });
   } catch (err) {
     return handleApiError(err);

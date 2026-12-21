@@ -6,7 +6,7 @@ import {
   verifyUserAccountPassword,
 } from "@/lib/server/auth";
 import { decryptSensitiveValue, encryptSensitiveValue } from "@/lib/server/crypto";
-import { writeSystemAudit } from "@/lib/server/db";
+import { emitRealtimeSignal, writeSystemAudit } from "@/lib/server/db";
 import { recordUserSecurityNotification } from "@/lib/server/notifications";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { execServiceQuery } from "@/lib/server/local-pg";
@@ -227,6 +227,7 @@ export async function POST(req: NextRequest) {
         body: `Two-factor authentication is now active for ${target.email}.`,
         severity: "info",
       });
+      await emitRealtimeSignal(["profiles", "audit"], target.id, "2fa_enabled");
 
       return jsonNoStore({
         totpEnabled: true,
@@ -263,6 +264,7 @@ export async function POST(req: NextRequest) {
         email: target.email,
         enforced_by: actor.email,
       });
+      await emitRealtimeSignal(["profiles", "audit"], target.id, "2fa_enforced");
 
       return jsonNoStore({ totpEnforced: true, targetUserId: target.id });
     }
@@ -290,6 +292,7 @@ export async function POST(req: NextRequest) {
         if (error) throw new Error(error.message);
       }
       await writeSystemAudit(actor, "auth.2fa_backup_regenerated", "profiles", actor.id, null, null);
+      await emitRealtimeSignal(["audit"], actor.id, "2fa_backup_regenerated");
       return jsonNoStore({ backupCodes: plain });
     }
 
@@ -376,6 +379,7 @@ export async function POST(req: NextRequest) {
         body: `Two-factor authentication was disabled for ${target.email}${!isSelf ? ` by ${actor.email}` : ""}.`,
         severity: "warning",
       });
+      await emitRealtimeSignal(["profiles", "audit"], target.id, "2fa_disabled");
       return jsonNoStore({ totpEnabled: false, totpEnforced: false, targetUserId: target.id });
     }
 

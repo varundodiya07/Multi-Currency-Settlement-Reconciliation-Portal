@@ -10,6 +10,21 @@ export type RealtimeStatus =
   | "offline"
   | "unavailable";
 
+const SYNC_CHANNEL_NAME = "settlement-portal-sync";
+
+export function broadcastPortalSync(topic: string, recordId = "all"): void {
+  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") {
+    return;
+  }
+  try {
+    const ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
+    ch.postMessage({ topic, recordId, ts: Date.now() });
+    ch.close();
+  } catch {
+    // Ignore environments where BroadcastChannel is restricted
+  }
+}
+
 export function useRealtimeSync(options: {
   enabled: boolean;
   topics: string[];
@@ -24,6 +39,7 @@ export function useRealtimeSync(options: {
   const topicsKey = options.topics.join(",");
   const hadDisconnectRef = useRef(false);
   const failureCountRef = useRef(0);
+  const pollCursorRef = useRef<number>(0);
 
   const retryConnection = useCallback(() => {
     failureCountRef.current = 0;
@@ -38,9 +54,23 @@ export function useRealtimeSync(options: {
     let closed = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let healthTimer: ReturnType<typeof setInterval> | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let wsSubscribed = false;
 
     const supabase = getSupabaseBrowserClient();
     const watchedTopics = new Set(topicsKey.split(",").filter(Boolean));
+
+    const emitTopic = (topic: string) => {
+      if (closed || !topic) return;
+      if (
+        topic === "reconnect" ||
+        !watchedTopics.size ||
+        watchedTopics.has(topic)
+      ) {
+        setLastSyncAt(new Date().toISOString());
+        onRefreshRef.current(topic);
+      }
+    };
 
     const probeBackendHealth = async (): Promise<boolean> => {
       if (!navigator.onLine) {
@@ -74,6 +104,19 @@ export function useRealtimeSync(options: {
       }
     };
 
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        bc = new BroadcastChannel(SYNC_CHANNEL_NAME);
+        bc.onmessage = (msg) => {
+          const topic = String((msg.data as { topic?: string } | null)?.topic ?? "");
+          if (topic) emitTopic(topic);
+        };
+      } catch {
+        bc = null;
+      }
+    }
+
     const connectSse = () => {
       if (closed || supabase) return;
       if (!navigator.onLine) {
@@ -101,19 +144,21 @@ export function useRealtimeSync(options: {
         setLastSyncAt(new Date().toISOString());
         if (hadDisconnectRef.current) {
           hadDisconnectRef.current = false;
-          onRefreshRef.current("reconnect");
+          emitTopic("reconnect");
         }
       });
 
       es.addEventListener("signal", (event) => {
         if (closed) return;
         try {
-          const parsed = JSON.parse((event as MessageEvent<string>).data) as { topic?: string };
-          const topic = parsed.topic ?? "";
-          if (!watchedTopics.size || watchedTopics.has(topic)) {
-            setLastSyncAt(new Date().toISOString());
-            onRefreshRef.current(topic);
+          const parsed = JSON.parse((event as MessageEvent<string>).data) as {
+            topic?: string;
+            seq?: number;
+          };
+          if (typeof parsed.seq === "number" && parsed.seq > pollCursorRef.current) {
+            pollCursorRef.current = parsed.seq;
           }
+          emitTopic(parsed.topic ?? "");
         } catch {
           // Ignore malformed keepalive
         }
@@ -146,6 +191,7 @@ export function useRealtimeSync(options: {
     const handleOffline = () => {
       hadDisconnectRef.current = true;
       failureCountRef.current = 0;
+      wsSubscribed = false;
       if (retryTimer) {
         clearTimeout(retryTimer);
         retryTimer = null;
@@ -158,11 +204,11 @@ export function useRealtimeSync(options: {
     const handleOnline = () => {
       failureCountRef.current = 0;
       setStatus("reconnecting");
-      onRefreshRef.current("reconnect");
+      emitTopic("reconnect");
       if (!supabase) {
         connectSse();
       } else {
-        void probeBackendHealth();
+        setRetrySeq((s) => s + 1);
       }
     };
 
@@ -174,7 +220,6 @@ export function useRealtimeSync(options: {
       setStatus("offline");
     }
 
-    // Periodic server reachability watchdog so "Live" is never shown if backend goes down silently
     healthTimer = setInterval(() => {
       if (closed || document.visibilityState !== "visible") return;
       if (!navigator.onLine) {
@@ -182,8 +227,7 @@ export function useRealtimeSync(options: {
         return;
       }
       void probeBackendHealth().then((healthy) => {
-        if (closed) return;
-        if (!healthy) return;
+        if (closed || !healthy) return;
         if (!supabase && !es) {
           connectSse();
         }
@@ -191,51 +235,138 @@ export function useRealtimeSync(options: {
     }, 30_000);
 
     if (supabase) {
-      const channel = supabase
-        .channel(`settlement-live-${topicsKey}-${retrySeq}`)
-        .on(
-          "postgres_changes",
-          { event: "INSERT", schema: "public", table: "realtime_signals" },
-          (payload) => {
-            const topic = String((payload.new as { topic?: string })?.topic ?? "");
-            if (!watchedTopics.size || watchedTopics.has(topic)) {
-              setLastSyncAt(new Date().toISOString());
-              onRefreshRef.current(topic);
+      let currentChannel: ReturnType<typeof supabase.channel> | null = null;
+      let authSub: { subscription: { unsubscribe: () => void } } | null = null;
+      let tickCount = 0;
+
+      const runCloudPoll = async () => {
+        if (closed || !navigator.onLine || document.visibilityState !== "visible") {
+          return;
+        }
+        try {
+          const res = await fetch(`/api/realtime/poll?since=${pollCursorRef.current}`, {
+            cache: "no-store",
+          });
+          if (!res.ok) return;
+          const json = (await res.json()) as {
+            latestId?: number;
+            events?: Array<{ id: number; topic: string }>;
+          };
+          if (typeof json.latestId === "number" && json.latestId > pollCursorRef.current) {
+            pollCursorRef.current = json.latestId;
+          }
+          const seen = new Set<string>();
+          for (const ev of json.events ?? []) {
+            if (ev.id > pollCursorRef.current) pollCursorRef.current = ev.id;
+            if (ev.topic && !seen.has(ev.topic)) {
+              seen.add(ev.topic);
+              emitTopic(ev.topic);
             }
           }
-        )
-        .subscribe((state) => {
-          if (state === "SUBSCRIBED") {
-            void probeBackendHealth().then((healthy) => {
-              if (closed || !healthy) return;
-              failureCountRef.current = 0;
-              setStatus("live");
-              setLastSyncAt(new Date().toISOString());
-              if (hadDisconnectRef.current) {
-                hadDisconnectRef.current = false;
-                onRefreshRef.current("reconnect");
-              }
-            });
-          } else if (state === "CHANNEL_ERROR" || state === "TIMED_OUT" || state === "CLOSED") {
-            hadDisconnectRef.current = true;
-            failureCountRef.current += 1;
-            if (!navigator.onLine) {
-              setStatus("offline");
-              return;
-            }
-            void probeBackendHealth().then((healthy) => {
-              if (closed) return;
-              setStatus(healthy ? "reconnecting" : "unavailable");
-            });
+          if (!wsSubscribed && (await probeBackendHealth()) && !closed) {
+            setStatus("live");
+          }
+        } catch {
+          // Non-fatal fallback polling error
+        }
+      };
+
+      const initCloudRealtime = async () => {
+        try {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          if (session?.access_token) {
+            await supabase.realtime.setAuth(session.access_token);
+          }
+        } catch {
+          // Continue even if getSession is unavailable
+        }
+        if (closed) return;
+
+        // Prime poll cursor at current head so fallback never replays historical rows
+        void runCloudPoll();
+
+        const authListener = supabase.auth.onAuthStateChange((_event, nextSession) => {
+          if (nextSession?.access_token && !closed) {
+            void supabase.realtime.setAuth(nextSession.access_token);
           }
         });
+        authSub = authListener.data;
+
+        currentChannel = supabase
+          .channel(`settlement-live-${retrySeq}-${Date.now()}`)
+          .on(
+            "postgres_changes",
+            { event: "INSERT", schema: "public", table: "realtime_signals" },
+            (payload) => {
+              const row = payload.new as { id?: number; topic?: string } | null;
+              if (typeof row?.id === "number" && row.id > pollCursorRef.current) {
+                pollCursorRef.current = row.id;
+              }
+              emitTopic(String(row?.topic ?? ""));
+            }
+          )
+          .subscribe((state) => {
+            if (closed) return;
+            if (state === "SUBSCRIBED") {
+              wsSubscribed = true;
+              void probeBackendHealth().then((healthy) => {
+                if (closed || !healthy) return;
+                failureCountRef.current = 0;
+                setStatus("live");
+                setLastSyncAt(new Date().toISOString());
+                if (hadDisconnectRef.current) {
+                  hadDisconnectRef.current = false;
+                  emitTopic("reconnect");
+                }
+              });
+            } else if (
+              state === "CHANNEL_ERROR" ||
+              state === "TIMED_OUT" ||
+              state === "CLOSED"
+            ) {
+              wsSubscribed = false;
+              hadDisconnectRef.current = true;
+              failureCountRef.current += 1;
+              if (!navigator.onLine) {
+                setStatus("offline");
+                return;
+              }
+              void probeBackendHealth().then((healthy) => {
+                if (closed) return;
+                setStatus(healthy ? "reconnecting" : "unavailable");
+                if (retryTimer) clearTimeout(retryTimer);
+                retryTimer = setTimeout(() => {
+                  if (!closed) setRetrySeq((s) => s + 1);
+                }, healthy ? 3500 : 7000);
+              });
+            }
+          });
+
+        // Poll every 4s when WS isn't subscribed; silent 16s catch-up even when subscribed
+        pollTimer = setInterval(() => {
+          tickCount += 1;
+          if (wsSubscribed && tickCount % 4 !== 0) return;
+          void runCloudPoll();
+        }, 4000);
+      };
+
+      void initCloudRealtime();
 
       return () => {
         closed = true;
+        wsSubscribed = false;
+        if (retryTimer) clearTimeout(retryTimer);
         if (healthTimer) clearInterval(healthTimer);
+        if (pollTimer) clearInterval(pollTimer);
         window.removeEventListener("offline", handleOffline);
         window.removeEventListener("online", handleOnline);
-        void supabase.removeChannel(channel);
+        bc?.close();
+        authSub?.subscription.unsubscribe();
+        if (currentChannel) {
+          void supabase.removeChannel(currentChannel);
+        }
       };
     }
 
@@ -244,8 +375,10 @@ export function useRealtimeSync(options: {
     return () => {
       closed = true;
       if (healthTimer) clearInterval(healthTimer);
+      if (pollTimer) clearInterval(pollTimer);
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("online", handleOnline);
+      bc?.close();
       if (retryTimer) clearTimeout(retryTimer);
       es?.close();
     };

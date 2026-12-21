@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { getDefaultLandingPath } from "@/lib/domain/permissions";
 import { getSessionUser, hasAnyProfiles } from "@/lib/server/auth";
 import { LoginFormClient } from "./LoginFormClient";
 
@@ -7,7 +8,7 @@ export const dynamic = "force-dynamic";
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; activated?: string; mfa_setup?: string }>;
 }) {
   const initialized = await hasAnyProfiles();
   if (!initialized) {
@@ -16,9 +17,15 @@ export default async function LoginPage({
 
   const { user } = await getSessionUser();
   if (user) {
-    redirect(user.role === "admin" ? "/dashboard" : "/data-entry");
+    redirect(getDefaultLandingPath(user));
   }
 
   const params = await searchParams;
-  return <LoginFormClient initialError={params.error} />;
+  return (
+    <LoginFormClient
+      initialError={params.error}
+      activated={params.activated === "1"}
+      mfaSetup={params.mfa_setup === "1"}
+    />
+  );
 }

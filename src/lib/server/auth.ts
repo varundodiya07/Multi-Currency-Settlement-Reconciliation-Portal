@@ -118,6 +118,19 @@ export function verifyLocalSessionToken(token: string | undefined | null): strin
 
 export function deriveCloudSessionTokenId(accessToken: string | undefined | null): string | null {
   if (!accessToken) return null;
+  try {
+    const parts = accessToken.split(".");
+    if (parts.length === 3 && parts[1]) {
+      const payload = JSON.parse(
+        Buffer.from(parts[1], "base64url").toString("utf8")
+      ) as { session_id?: string };
+      if (payload.session_id && typeof payload.session_id === "string") {
+        return `sb_sid_${payload.session_id}`;
+      }
+    }
+  } catch {
+    // Fall back to access token hash if JWT payload parsing fails
+  }
   return `sb_${crypto.createHash("sha256").update(accessToken).digest("hex").slice(0, 32)}`;
 }
 
@@ -224,8 +237,9 @@ export const getSessionUser = cache(
         [parsed.userId, parsed.jti]
       );
       const row = res.rows[0];
-      if (!row || row.session_revoked_at) return { user: null, disabled: false };
+      if (!row) return { user: null, disabled: false };
       if (!row.is_active) return { user: null, disabled: true };
+      if (row.session_revoked_at) return { user: null, disabled: false };
 
       const tier = resolveAccountTier({
         role: row.role,
@@ -296,16 +310,16 @@ export const getSessionUser = cache(
       profile = fallback.data as typeof profile;
     }
 
-    if (revCheck.data?.revoked_at) {
-      await supabase.auth.signOut();
-      return { user: null, disabled: false };
-    }
-
     if (!profile) {
       return { user: null, disabled: false };
     }
     if (!profile.is_active) {
+      await supabase.auth.signOut().catch(() => undefined);
       return { user: null, disabled: true };
+    }
+    if (revCheck.data?.revoked_at) {
+      await supabase.auth.signOut().catch(() => undefined);
+      return { user: null, disabled: false };
     }
 
     const cloudTier = resolveAccountTier({

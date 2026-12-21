@@ -26,6 +26,7 @@ const MIGRATIONS = [
   "supabase/migrations/0013_sessions_and_security_audit.sql",
   "supabase/migrations/0014_user_invitations_and_hierarchy.sql",
   "supabase/migrations/0015_bank_fields_and_panel_access.sql",
+  "supabase/migrations/0016_realtime_recovery_and_auth_fixes.sql",
 ];
 
 function getDataDir(): string {

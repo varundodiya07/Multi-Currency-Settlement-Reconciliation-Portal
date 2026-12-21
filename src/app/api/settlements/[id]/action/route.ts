@@ -1,10 +1,9 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { assertMainAdminOrSensitiveApproval, requireAdmin } from "@/lib/server/auth";
-import { callRpc, writeSystemAudit } from "@/lib/server/db";
+import { callRpc, emitRealtimeSignal, writeSystemAudit } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { queryWithActor } from "@/lib/server/local-pg";
-import { broadcastLocalRealtimeSignal } from "@/lib/server/realtime-bus";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
 import { createSupabaseServerClient } from "@/lib/server/supabase";
 
@@ -34,6 +33,7 @@ export async function POST(
         },
         ["payouts", "accounts"]
       );
+      await emitRealtimeSignal(["settlements", "payouts", "accounts", "audit"], id, "approve");
       return jsonNoStore(res);
     }
 
@@ -62,7 +62,7 @@ export async function POST(
       }
 
       await writeSystemAudit(actor, "payout_request.delete", "payout_requests", id, null, null);
-      if (isLocalDevDbMode()) broadcastLocalRealtimeSignal("payouts", id, "delete");
+      await emitRealtimeSignal(["settlements", "payouts", "audit"], id, "delete");
       return jsonNoStore({ ok: true, action: "delete" });
     }
 
@@ -112,7 +112,7 @@ export async function POST(
       status: nextStatus,
       reason: body.reason.trim(),
     });
-    if (isLocalDevDbMode()) broadcastLocalRealtimeSignal("payouts", id, body.action);
+    await emitRealtimeSignal(["settlements", "payouts", "audit"], id, body.action);
 
     return jsonNoStore({ ok: true, status: nextStatus });
   } catch (err) {

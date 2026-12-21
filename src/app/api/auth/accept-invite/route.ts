@@ -9,7 +9,7 @@ import {
   hashPasswordLocal,
   recordUserSession,
 } from "@/lib/server/auth";
-import { writeSystemAudit } from "@/lib/server/db";
+import { emitRealtimeSignal, writeSystemAudit } from "@/lib/server/db";
 import { handleApiError, isHttpsRequest, jsonNoStore, rateLimitedResponse } from "@/lib/server/http";
 import { lookupInvitationByToken } from "@/lib/server/invitations";
 import { execServiceQuery } from "@/lib/server/local-pg";
@@ -192,6 +192,36 @@ export async function POST(req: NextRequest) {
         ]
       );
 
+      await emitRealtimeSignal(["profiles", "user_invitations", "audit"], userId, "invite_activated");
+
+      const secRes = await execServiceQuery<{
+        totp_enabled: boolean;
+        totp_enforced: boolean;
+      }>(
+        `SELECT totp_enabled, totp_enforced FROM public.user_security WHERE user_id = $1 LIMIT 1`,
+        [userId]
+      );
+      const secRow = secRes.rows[0];
+      if (secRow?.totp_enforced && !secRow.totp_enabled) {
+        resetRateLimit(limitKey);
+        return jsonNoStore({
+          user: {
+            id: userId,
+            email,
+            fullName: body.fullName,
+            role: profileRole,
+            accountTier: lookup.assignedRole,
+            allowedPanels: lookup.assignedPanels,
+            isActive: true,
+            isMainAdmin: false,
+            isSuperAdmin: lookup.assignedRole === "super_admin",
+            staffCode: body.staffCode,
+          },
+          requiresTwoFactorEnrollment: true,
+          redirectTo: "/login?activated=1&mfa_setup=1",
+        });
+      }
+
       const jti = crypto.randomUUID();
       const sessionToken = createLocalSessionToken(userId, 60 * 60 * 12, jti);
       await recordUserSession({
@@ -203,6 +233,7 @@ export async function POST(req: NextRequest) {
         rememberMe: false,
       });
 
+      resetRateLimit(limitKey);
       const redirectTo = getDefaultLandingPath({
         role: profileRole,
         isMainAdmin: false,
@@ -246,6 +277,12 @@ export async function POST(req: NextRequest) {
       return jsonNoStore({ error: `Staff ID "${body.staffCode}" is already assigned.` }, 409);
     }
 
+    const { data: prevInv } = await admin
+      .from("user_invitations")
+      .select("token_encrypted")
+      .eq("id", lookup.invitationId)
+      .single();
+
     const nowIso = new Date().toISOString();
     const { data: claimed, error: claimErr } = await admin
       .from("user_invitations")
@@ -267,9 +304,22 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const restoreCloudInvitation = async () => {
+      await admin
+        .from("user_invitations")
+        .update({
+          status: "pending",
+          activated_at: null,
+          token_encrypted: prevInv?.token_encrypted ?? null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", lookup.invitationId);
+    };
+
     const { error: pwdErr } = await admin.auth.admin.updateUserById(userId, {
       password: body.password,
       email_confirm: true,
+      ban_duration: "none",
       user_metadata: {
         full_name: body.fullName,
         staff_code: body.staffCode,
@@ -278,11 +328,12 @@ export async function POST(req: NextRequest) {
       },
     });
     if (pwdErr) {
+      await restoreCloudInvitation();
       return jsonNoStore({ error: pwdErr.message }, 400);
     }
 
     const profileRole = lookup.assignedRole === "staff" ? "staff" : "admin";
-    await admin
+    const { error: profErr } = await admin
       .from("profiles")
       .update({
         full_name: body.fullName,
@@ -297,6 +348,10 @@ export async function POST(req: NextRequest) {
         updated_at: nowIso,
       })
       .eq("id", userId);
+    if (profErr) {
+      await restoreCloudInvitation();
+      return jsonNoStore({ error: profErr.message }, 400);
+    }
 
     await writeSystemAudit(
       {
@@ -321,12 +376,58 @@ export async function POST(req: NextRequest) {
       }
     );
 
+    await emitRealtimeSignal(["profiles", "user_invitations", "audit"], userId, "invite_activated");
+
+    const { data: secRow } = await admin
+      .from("user_security")
+      .select("totp_enabled, totp_enforced")
+      .eq("user_id", userId)
+      .single();
+
+    if (secRow?.totp_enforced && !secRow?.totp_enabled) {
+      resetRateLimit(limitKey);
+      return jsonNoStore({
+        user: {
+          id: userId,
+          email,
+          fullName: body.fullName,
+          role: profileRole,
+          accountTier: lookup.assignedRole,
+          allowedPanels: lookup.assignedPanels,
+          isActive: true,
+          isMainAdmin: false,
+          isSuperAdmin: lookup.assignedRole === "super_admin",
+          staffCode: body.staffCode,
+        },
+        requiresTwoFactorEnrollment: true,
+        redirectTo: "/login?activated=1&mfa_setup=1",
+      });
+    }
+
     const supabase = await createSupabaseServerClient();
-    const { data: signedIn } = await supabase.auth.signInWithPassword({
+    const { data: signedIn, error: signInErr } = await supabase.auth.signInWithPassword({
       email,
       password: body.password,
     });
-    const cloudTokenId = deriveCloudSessionTokenId(signedIn?.session?.access_token);
+    if (signInErr || !signedIn?.session) {
+      resetRateLimit(limitKey);
+      return jsonNoStore({
+        user: {
+          id: userId,
+          email,
+          fullName: body.fullName,
+          role: profileRole,
+          accountTier: lookup.assignedRole,
+          allowedPanels: lookup.assignedPanels,
+          isActive: true,
+          isMainAdmin: false,
+          isSuperAdmin: lookup.assignedRole === "super_admin",
+          staffCode: body.staffCode,
+        },
+        redirectTo: "/login?activated=1",
+      });
+    }
+    const cloudTokenId = deriveCloudSessionTokenId(signedIn.session.access_token);
     if (cloudTokenId) {
       await recordUserSession({
         userId,

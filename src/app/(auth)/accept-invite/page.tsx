@@ -2,7 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import {
   ArrowRight,
   Calendar,
@@ -19,6 +19,7 @@ import {
   User,
 } from "lucide-react";
 import { AuthBackdropShell } from "@/components/auth/AuthBackdropShell";
+import { clearFastCache } from "@/lib/client/fast-cache";
 
 interface VerifiedInviteInfo {
   email: string;
@@ -40,7 +41,6 @@ interface VerifiedInviteInfo {
 }
 
 function AcceptInviteInner() {
-  const router = useRouter();
   const params = useSearchParams();
 
   const [token, setToken] = useState(params.get("token") || "");
@@ -152,10 +152,18 @@ function AcceptInviteInner() {
           password,
         }),
       });
-      const data = (await res.json()) as { error?: string; redirectTo?: string };
+      const data = (await res.json()) as {
+        error?: string;
+        redirectTo?: string;
+        requiresTwoFactorEnrollment?: boolean;
+      };
       if (!res.ok) throw new Error(data.error || "Failed to activate account");
-      router.push(data.redirectTo || "/data-entry");
-      router.refresh();
+      clearFastCache();
+      if (data.requiresTwoFactorEnrollment) {
+        window.location.assign(data.redirectTo || "/login?activated=1&mfa_setup=1");
+        return;
+      }
+      window.location.assign(data.redirectTo || "/data-entry");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to accept invite");
     } finally {

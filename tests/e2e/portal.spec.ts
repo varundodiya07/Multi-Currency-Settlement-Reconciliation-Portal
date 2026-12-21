@@ -1415,15 +1415,14 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await editStfModal.locator('button:has-text("Save Profile")').click();
     await expect(stf401Card).toContainText("Data Entry");
 
-    // Verify STF-401 immediately sees ONLY Data Entry in Sidebar & Dynamic Island, and direct /bank redirects + API 403
-    await tier3Page.reload();
+    // Verify STF-401 LIVE-refreshes WITHOUT reload via realtime -> ONLY Data Entry in Sidebar & Dynamic Island, and direct /bank redirects + API 403
+    await expect(tier3Page.locator('[data-testid="island-tab-bank"]')).toHaveCount(0);
+    await expect(tier3Page.locator('[data-testid="island-tab-chargeback"]')).toHaveCount(0);
+    await expect(tier3Page.locator('[data-testid="island-tab-data-entry"]')).toBeVisible();
     const tier3SidebarLinks = await tier3Page
       .locator('aside nav[aria-label="Primary navigation"] a')
       .allTextContents();
     expect(tier3SidebarLinks.map((t) => t.trim())).toEqual(["Data Entry"]);
-    await expect(tier3Page.locator('[data-testid="island-tab-bank"]')).toHaveCount(0);
-    await expect(tier3Page.locator('[data-testid="island-tab-chargeback"]')).toHaveCount(0);
-    await expect(tier3Page.locator('[data-testid="island-tab-data-entry"]')).toBeVisible();
     await tier3Page.goto("/bank");
     await expect(tier3Page).toHaveURL(/\/data-entry/);
     const bankApiStatus = await tier3Page.evaluate(async () => {
@@ -1431,6 +1430,35 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
       return r.status;
     });
     expect(bankApiStatus).toBe(403);
+
+    // Issue Admin Password Reset Link for activated STF-401 -> reset password cleanly in isolated context
+    await stf401Card.locator('button:has-text("Reset Password Link")').click();
+    const stfResetUrl = (await adminPage.locator('[data-testid="generated-invite-link"]').textContent())!.trim();
+    expect(stfResetUrl).toContain("/update-password?resetToken=");
+
+    const resetContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const resetPage = await resetContext.newPage();
+    attachConsoleChecks(resetPage, "reset-staff");
+    await resetPage.goto(stfResetUrl);
+    await resetPage.fill("#up-pass", "TierThreeReset#2026");
+    await resetPage.fill("#up-confirm", "TierThreeReset#2026");
+    await resetPage.click('button:has-text("Save Password & Continue")');
+    await expect(resetPage).toHaveURL(/\/data-entry/);
+
+    // Verify Admin Disabling STF-401 immediately revokes active sessions and redirects live browsers to login
+    await stf401Card.locator('button:has-text("Disable Access")').click();
+    await expect(stf401Card).toContainText("Recover Access");
+    await expect(resetPage).toHaveURL(/\/login\?error=account_disabled/);
+    await expect(tier3Page).toHaveURL(/\/login\?error=account_disabled/);
+    await resetContext.close();
+
+    // Reactivate STF-401 and sign back in with newly reset password to verify end-to-end recovery + auth
+    await stf401Card.locator('button:has-text("Recover Access")').click();
+    await expect(stf401Card).toContainText("Disable Access");
+    await tier3Page.fill("#login-email", "tier3staff@e2e.local");
+    await tier3Page.fill("#login-password", "TierThreeReset#2026");
+    await tier3Page.click('button[type="submit"]:has-text("Sign in")');
+    await expect(tier3Page).toHaveURL(/\/data-entry/);
 
     // User Side Auth Selection verification (Email & Password Only vs Google Authenticator 2FA)
     await tier3Page.click('[data-testid="island-tab-user"]');

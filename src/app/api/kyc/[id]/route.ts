@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { assertMainAdminOrSensitiveApproval, requireAdmin } from "@/lib/server/auth";
-import { writeSystemAudit } from "@/lib/server/db";
+import { emitRealtimeSignal, writeSystemAudit } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { queryWithActor } from "@/lib/server/local-pg";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
@@ -67,6 +67,7 @@ export async function PATCH(
         { kyc_status: prev.kyc_status },
         { kyc_status: body.kycStatus ?? prev.kyc_status }
       );
+      await emitRealtimeSignal(["kyc", "entities", "audit"], id, "update");
       return jsonNoStore({ ok: true });
     }
 
@@ -101,6 +102,7 @@ export async function PATCH(
       { kyc_status: prev.kyc_status },
       { kyc_status: body.kycStatus ?? prev.kyc_status }
     );
+    await emitRealtimeSignal(["kyc", "entities", "audit"], id, "update");
     return jsonNoStore({ ok: true });
   } catch (err) {
     return handleApiError(err);
@@ -159,6 +161,7 @@ export async function DELETE(
         },
         null
       );
+      await emitRealtimeSignal(["kyc", "entities", "audit"], id, "delete");
 
       return jsonNoStore({ ok: true, deletedFiles: filesRes.rows.length });
     }
@@ -196,6 +199,7 @@ export async function DELETE(
       },
       null
     );
+    await emitRealtimeSignal(["kyc", "entities", "audit"], id, "delete");
 
     return jsonNoStore({ ok: true, deletedFiles: (files ?? []).length });
   } catch (err) {

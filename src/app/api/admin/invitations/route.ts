@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { assertMainAdminOrSensitiveApproval, requireAdmin } from "@/lib/server/auth";
+import { emitRealtimeSignal } from "@/lib/server/db";
 import { handleApiError, jsonNoStore, resolveRequestOrigin } from "@/lib/server/http";
 import {
   regenerateInvitationForUser,
@@ -47,6 +48,7 @@ export async function POST(req: NextRequest) {
       if (!result.ok) {
         return jsonNoStore({ error: result.error }, result.httpStatus);
       }
+      await emitRealtimeSignal(["user_invitations", "profiles", "audit"], body.userId, "invitation_resend");
       return jsonNoStore(result);
     }
 
@@ -61,6 +63,7 @@ export async function POST(req: NextRequest) {
       if (!result.ok) {
         return jsonNoStore({ error: result.error }, result.httpStatus);
       }
+      await emitRealtimeSignal(["user_invitations", "profiles", "audit"], body.userId, "invitation_regenerate");
       return jsonNoStore(result);
     }
 
@@ -69,6 +72,7 @@ export async function POST(req: NextRequest) {
       actor,
       reason: body.reason,
     });
+    await emitRealtimeSignal(["user_invitations", "profiles", "audit"], body.userId, "invitation_revoke");
     return jsonNoStore({ ok: true, revokedCount: revoked.revokedCount });
   } catch (err) {
     return handleApiError(err);

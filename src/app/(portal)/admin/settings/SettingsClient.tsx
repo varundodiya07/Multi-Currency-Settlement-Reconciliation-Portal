@@ -28,7 +28,11 @@ import {
   todayBusinessDate,
 } from "@/lib/domain/time";
 import { adminFetch } from "@/lib/client/admin-approval";
-import { readFastCache, writeFastCache } from "@/lib/client/fast-cache";
+import {
+  invalidateFastCache,
+  readFastCache,
+  writeFastCache,
+} from "@/lib/client/fast-cache";
 import { PersonalTwoFactorCard } from "@/components/auth/PersonalTwoFactorCard";
 import { TotpQrCard } from "@/components/auth/TotpQrCard";
 import { AdminTableSkeleton } from "@/components/Skeletons";
@@ -292,9 +296,27 @@ export function SettingsClient({
     const onSecurityChange = () => {
       void loadMasterPinStatus();
     };
+    const onRealtimeSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ topic?: string; topics?: string[] }>).detail;
+      const topics = detail?.topics ?? (detail?.topic ? [detail.topic] : []);
+      if (
+        topics.length === 0 ||
+        topics.some((t) =>
+          ["app_settings", "currencies", "factory_reset", "profiles", "reconnect"].includes(t)
+        )
+      ) {
+        invalidateFastCache("admin:settings");
+        void load();
+        void loadDiagnostics();
+        void loadBackups();
+        void loadMasterPinStatus();
+      }
+    };
     window.addEventListener("portal:security-updated", onSecurityChange);
+    window.addEventListener("portal:realtime-sync", onRealtimeSync);
     return () => {
       window.removeEventListener("portal:security-updated", onSecurityChange);
+      window.removeEventListener("portal:realtime-sync", onRealtimeSync);
     };
   }, [load, loadDiagnostics, loadBackups, loadMasterPinStatus]);
 

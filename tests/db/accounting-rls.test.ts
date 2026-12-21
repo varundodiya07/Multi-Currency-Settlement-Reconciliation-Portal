@@ -21,6 +21,7 @@ const MIGRATIONS = [
   "supabase/migrations/0013_sessions_and_security_audit.sql",
   "supabase/migrations/0014_user_invitations_and_hierarchy.sql",
   "supabase/migrations/0015_bank_fields_and_panel_access.sql",
+  "supabase/migrations/0016_realtime_recovery_and_auth_fixes.sql",
 ];
 
 let db: PGlite;
@@ -1060,5 +1061,48 @@ describe("PostgreSQL Migrations, Acceptance Tests A-D & RLS Enforcement", () => 
     await expect(
       asActor(staff, `UPDATE public.profiles SET allowed_panels = '["dashboard"]'::jsonb WHERE id = $1::uuid`, [staffId])
     ).rejects.toThrow(/permission denied|row-level security/i);
+
+    // 17. Migration 0016 recovery challenges, 2FA enforcement defaults & realtime_signals replication/RLS
+    await db.query(
+      `INSERT INTO public.auth_otp_challenges (user_id, purpose, code_hash, expires_at)
+       VALUES ($1, 'password_reset', 'hash_pw_reset_1', now() + interval '1 hour'),
+              ($1, 'admin_login_enroll', 'hash_totp_enroll_1', now() + interval '10 minutes')`,
+      [staffId]
+    );
+    const otpCount = await db.query<{ c: string }>(
+      `SELECT count(*)::text AS c
+       FROM public.auth_otp_challenges
+       WHERE user_id = $1 AND code_hash IN ('hash_pw_reset_1', 'hash_totp_enroll_1')`,
+      [staffId]
+    );
+    expect(Number(otpCount.rows[0]?.c)).toBe(2);
+
+    const secCol = await db.query<{ totp_enforced: boolean }>(
+      `INSERT INTO public.user_security (user_id) VALUES ($1)
+       ON CONFLICT (user_id) DO UPDATE SET updated_at = now()
+       RETURNING totp_enforced`,
+      [staffId]
+    );
+    expect(secCol.rows[0]?.totp_enforced).toBe(false);
+
+    const replica = await db.query<{ relreplident: string }>(
+      `SELECT c.relreplident::text
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relname = 'realtime_signals'`
+    );
+    expect(replica.rows[0]?.relreplident).toBe("f");
+
+    await db.query(
+      `INSERT INTO public.realtime_signals (topic, record_id, event_type)
+       VALUES ('profiles', $1::text, 'user_update')`,
+      [staffId]
+    );
+    const staffSig = await asActor<{ topic: string; event_type: string }>(
+      staff,
+      `SELECT topic, event_type FROM public.realtime_signals WHERE record_id = $1::text`,
+      [staffId]
+    );
+    expect(staffSig.rows.some((r) => r.topic === "profiles" && r.event_type === "user_update")).toBe(true);
   });
 });

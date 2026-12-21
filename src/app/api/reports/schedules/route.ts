@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/server/auth";
-import { writeSystemAudit } from "@/lib/server/db";
+import { emitRealtimeSignal, writeSystemAudit } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { queryWithActor } from "@/lib/server/local-pg";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
@@ -102,6 +102,7 @@ export async function POST(req: NextRequest) {
     }
 
     await writeSystemAudit(actor, "report_schedule.create", "report_schedules", createdId, null, body);
+    await emitRealtimeSignal(["audit", "app_settings"], createdId, "report_schedule_create");
     return jsonNoStore({ id: createdId }, 201);
   } catch (err) {
     return handleApiError(err);

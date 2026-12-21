@@ -11,7 +11,7 @@ import {
   verifyUserAccountPassword,
 } from "@/lib/server/auth";
 import { decryptSensitiveValue } from "@/lib/server/crypto";
-import { callRpc, writeSystemAudit } from "@/lib/server/db";
+import { callRpc, emitRealtimeSignal, writeSystemAudit } from "@/lib/server/db";
 import { generateCompletePortalArchiveHtml } from "@/lib/server/full-archive";
 import { handleApiError, jsonNoStore, rateLimitedResponse } from "@/lib/server/http";
 import { execServiceQuery } from "@/lib/server/local-pg";
@@ -391,6 +391,28 @@ export async function POST(req: NextRequest) {
         }
       }
     }
+
+    await emitRealtimeSignal(
+      [
+        "factory_reset",
+        "transactions",
+        "accounts",
+        "daily_fx",
+        "payouts",
+        "settlements",
+        "transfers",
+        "disputes",
+        "entities",
+        "profiles",
+        "user_invitations",
+        "currencies",
+        "app_settings",
+        "kyc",
+        "audit",
+      ],
+      "factory_reset",
+      "factory_reset"
+    );
 
     return jsonNoStore({
       ...result,

@@ -2,7 +2,11 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Eye, Users, X } from "lucide-react";
-import { readFastCache, writeFastCache } from "@/lib/client/fast-cache";
+import {
+  invalidateFastCache,
+  readFastCache,
+  writeFastCache,
+} from "@/lib/client/fast-cache";
 import { formatDisplayDateTime } from "@/lib/domain/time";
 import type { AuditEventRow } from "@/lib/types";
 import { AdminTableSkeleton } from "@/components/Skeletons";
@@ -126,6 +130,41 @@ export function AuditLogClient({
     }
     void loadAudit();
   }, [loadAudit, page, action, recordType, actorEmail, dateFrom, dateTo]);
+
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ topic?: string; topics?: string[] }>).detail;
+      const topics = detail?.topics ?? (detail?.topic ? [detail.topic] : []);
+      if (
+        topics.length === 0 ||
+        topics.some((t) =>
+          [
+            "audit",
+            "profiles",
+            "user_invitations",
+            "transactions",
+            "payouts",
+            "settlements",
+            "transfers",
+            "disputes",
+            "accounts",
+            "entities",
+            "daily_fx",
+            "kyc",
+            "app_settings",
+            "currencies",
+            "factory_reset",
+            "reconnect",
+          ].includes(t)
+        )
+      ) {
+        invalidateFastCache("admin:audit");
+        void loadAudit();
+      }
+    };
+    window.addEventListener("portal:realtime-sync", handler);
+    return () => window.removeEventListener("portal:realtime-sync", handler);
+  }, [loadAudit]);
 
   const exportCsv = async () => {
     setExporting(true);

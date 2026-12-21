@@ -10,7 +10,15 @@ import { clearFastCache } from "@/lib/client/fast-cache";
 
 const REMEMBER_EMAIL_KEY = "settlement_remembered_email";
 
-export function LoginFormClient({ initialError }: { initialError?: string }) {
+export function LoginFormClient({
+  initialError,
+  activated = false,
+  mfaSetup = false,
+}: {
+  initialError?: string;
+  activated?: boolean;
+  mfaSetup?: boolean;
+}) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -130,6 +138,17 @@ export function LoginFormClient({ initialError }: { initialError?: string }) {
           Sign in with your work email and password. Google Authenticator verification prompts automatically only when enabled for your account.
         </p>
       </div>
+
+      {activated && !error ? (
+        <div
+          role="status"
+          className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900"
+        >
+          {mfaSetup
+            ? "Account activated! Sign in with your email and new password to complete your required Google Authenticator setup."
+            : "Account activated successfully! You can now sign in with your email and new password."}
+        </div>
+      ) : null}
 
       {error ? (
         <div

@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { matchBankStatementLines, type StatementLine } from "@/lib/domain/anomaly";
 import { requireAuthenticatedUser } from "@/lib/server/auth";
-import { callRpc, writeSystemAudit } from "@/lib/server/db";
+import { callRpc, emitRealtimeSignal, writeSystemAudit } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { execServiceQuery } from "@/lib/server/local-pg";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
@@ -133,6 +133,9 @@ export async function POST(req: NextRequest) {
         null,
         summary
       );
+      await emitRealtimeSignal(["transactions", "audit"], "batch", "auto_reconcile");
+    } else if (appliedCount > 0) {
+      await emitRealtimeSignal(["transactions"], "batch", "auto_reconcile");
     }
 
     return jsonNoStore({

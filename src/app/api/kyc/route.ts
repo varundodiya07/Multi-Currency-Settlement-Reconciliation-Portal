@@ -3,7 +3,7 @@ import { z } from "zod";
 import { maskIdNumber } from "@/lib/domain/utr";
 import { assertMainAdminOrSensitiveApproval, requireAdmin } from "@/lib/server/auth";
 import { decryptSensitiveValue, encryptSensitiveValue } from "@/lib/server/crypto";
-import { writeSystemAudit } from "@/lib/server/db";
+import { emitRealtimeSignal, writeSystemAudit } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { queryWithActor } from "@/lib/server/local-pg";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
@@ -191,6 +191,7 @@ export async function POST(req: NextRequest) {
         kyc_status: body.kycStatus,
         attached_files: body.fileIds.length,
       });
+      await emitRealtimeSignal(["kyc", "entities", "audit"], kycId, "create");
 
       return jsonNoStore({ id: kycId, id_number_masked: masked }, 201);
     }
@@ -230,6 +231,7 @@ export async function POST(req: NextRequest) {
       kyc_status: body.kycStatus,
       attached_files: body.fileIds.length,
     });
+    await emitRealtimeSignal(["kyc", "entities", "audit"], rec.id, "create");
 
     return jsonNoStore({ id: rec.id, id_number_masked: masked }, 201);
   } catch (err) {

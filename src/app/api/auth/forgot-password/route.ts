@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { handleApiError, jsonNoStore, rateLimitedResponse } from "@/lib/server/http";
+import { handleApiError, jsonNoStore, rateLimitedResponse, resolveRequestOrigin } from "@/lib/server/http";
 import { checkRateLimit, getClientIp } from "@/lib/server/rate-limit";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
 import { createSupabaseServerClient } from "@/lib/server/supabase";
@@ -29,8 +29,9 @@ export async function POST(req: NextRequest) {
     }
 
     const supabase = await createSupabaseServerClient();
+    const origin = resolveRequestOrigin(req);
     await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${req.nextUrl.origin}/auth/callback?next=/update-password`,
+      redirectTo: `${origin}/auth/callback?next=/update-password`,
     });
 
     // Always return non-enumerating confirmation

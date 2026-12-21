@@ -3,10 +3,9 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { DEFAULT_TIMEZONE, businessDateFromInput } from "@/lib/domain/time";
 import { requireAdmin } from "@/lib/server/auth";
-import { callRpc, getAppSettings, writeSystemAudit } from "@/lib/server/db";
+import { callRpc, emitRealtimeSignal, getAppSettings, writeSystemAudit } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { queryWithActor } from "@/lib/server/local-pg";
-import { broadcastLocalRealtimeSignal } from "@/lib/server/realtime-bus";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
 import { createSupabaseServerClient } from "@/lib/server/supabase";
 
@@ -173,9 +172,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    if (isLocalDevDbMode()) {
-      broadcastLocalRealtimeSignal("payouts", "batch", "payout_request");
-    }
+    await emitRealtimeSignal(
+      ["settlements", "payouts", "accounts", "audit"],
+      batchId || "batch",
+      "payout_request"
+    );
 
     return jsonNoStore({ batchId, results }, 201);
   } catch (err) {

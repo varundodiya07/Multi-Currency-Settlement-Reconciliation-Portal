@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { assertMainAdminOrSensitiveApproval, requireAdmin } from "@/lib/server/auth";
-import { writeSystemAudit } from "@/lib/server/db";
+import { emitRealtimeSignal, writeSystemAudit } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { queryWithActor } from "@/lib/server/local-pg";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
@@ -33,6 +33,7 @@ export async function POST(
         await supabase.from("report_schedules").delete().eq("id", id);
       }
       await writeSystemAudit(actor, "report_schedule.delete", "report_schedules", id, null, null);
+      await emitRealtimeSignal(["audit", "app_settings"], id, "report_schedule_delete");
       return jsonNoStore({ ok: true });
     }
 
@@ -53,6 +54,7 @@ export async function POST(
           .eq("id", id);
       }
       await writeSystemAudit(actor, `report_schedule.${body.action}`, "report_schedules", id, null, null);
+      await emitRealtimeSignal(["audit", "app_settings"], id, `report_schedule_${body.action}`);
       return jsonNoStore({ ok: true });
     }
 
@@ -77,6 +79,7 @@ export async function POST(
             .eq("id", id);
         }
       }
+      await emitRealtimeSignal(["app_settings"], id, "report_schedule_toggle");
       return jsonNoStore({ ok: true });
     }
 
@@ -130,6 +133,7 @@ export async function POST(
       format: scheduleRow.format,
       recipient_email: scheduleRow.recipient_email,
     });
+    await emitRealtimeSignal(["audit"], id, "report_schedule_run");
 
     const qs = new URLSearchParams({ format: scheduleRow.format });
     if (scheduleRow.filter_currency) qs.set("currency", scheduleRow.filter_currency);

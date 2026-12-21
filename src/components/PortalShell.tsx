@@ -321,13 +321,117 @@ export function PortalShell({
     return () => clearTimeout(tid);
   }, [user.id, user.role, tabs, router]);
 
+  const pendingSyncTopicsRef = useRef<Set<string>>(new Set());
+  const syncFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastAuthSyncAtRef = useRef(0);
+
+  const verifyLiveSession = useCallback(async () => {
+    const now = Date.now();
+    if (now - lastAuthSyncAtRef.current < 1200) return;
+    lastAuthSyncAtRef.current = now;
+    try {
+      const res = await fetch("/api/auth/me", { cache: "no-store" });
+      if (res.status === 401 || res.status === 403) {
+        clearFastCache();
+        window.location.assign(
+          res.status === 403 ? "/login?error=account_disabled" : "/login"
+        );
+        return;
+      }
+      if (!res.ok) return;
+      const json = (await res.json()) as { user?: SessionUser | null };
+      const latest = json.user;
+      if (!latest) return;
+
+      const panelsChanged =
+        JSON.stringify(latest.allowedPanels ?? []) !==
+        JSON.stringify(user.allowedPanels ?? []);
+      const permsChanged =
+        JSON.stringify(latest.permissions ?? {}) !==
+        JSON.stringify(user.permissions ?? {});
+
+      if (
+        latest.role !== user.role ||
+        latest.isSuperAdmin !== user.isSuperAdmin ||
+        latest.accountTier !== user.accountTier ||
+        latest.fullName !== user.fullName ||
+        panelsChanged ||
+        permsChanged
+      ) {
+        clearFastCache();
+        router.refresh();
+      }
+    } catch {
+      // Transient offline / network errors are handled by realtime connection watchdog
+    }
+  }, [
+    router,
+    user.accountTier,
+    user.allowedPanels,
+    user.fullName,
+    user.isSuperAdmin,
+    user.permissions,
+    user.role,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (syncFlushTimerRef.current) clearTimeout(syncFlushTimerRef.current);
+    };
+  }, []);
+
   const { status, retryConnection } = useRealtimeSync({
     enabled: true,
-    topics: ["transactions", "accounts", "daily_fx", "payouts", "transfers", "disputes", "entities"],
+    topics: [
+      "transactions",
+      "accounts",
+      "daily_fx",
+      "payouts",
+      "settlements",
+      "transfers",
+      "disputes",
+      "entities",
+      "profiles",
+      "user_invitations",
+      "currencies",
+      "app_settings",
+      "kyc",
+      "audit",
+      "factory_reset",
+    ],
     onRefresh: (topic) => {
-      invalidateFastCache();
-      void loadNotifications();
-      window.dispatchEvent(new CustomEvent("portal:realtime-sync", { detail: { topic } }));
+      pendingSyncTopicsRef.current.add(topic);
+      if (syncFlushTimerRef.current) return;
+      syncFlushTimerRef.current = setTimeout(() => {
+        syncFlushTimerRef.current = null;
+        const batch = Array.from(pendingSyncTopicsRef.current);
+        pendingSyncTopicsRef.current.clear();
+
+        invalidateFastCache();
+        void loadNotifications();
+
+        if (
+          batch.some((t) =>
+            [
+              "profiles",
+              "user_invitations",
+              "app_settings",
+              "currencies",
+              "factory_reset",
+              "reconnect",
+            ].includes(t)
+          )
+        ) {
+          void verifyLiveSession();
+        }
+
+        const primaryTopic = batch[0] ?? "sync";
+        window.dispatchEvent(
+          new CustomEvent("portal:realtime-sync", {
+            detail: { topic: primaryTopic, topics: batch },
+          })
+        );
+      }, 150);
     },
   });
 

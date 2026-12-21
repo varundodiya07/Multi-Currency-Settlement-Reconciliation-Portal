@@ -21,7 +21,12 @@ import {
   Clock,
 } from "lucide-react";
 import { adminFetch } from "@/lib/client/admin-approval";
-import { readFastCache, writeFastCache } from "@/lib/client/fast-cache";
+import {
+  invalidateFastCache,
+  readFastCache,
+  writeFastCache,
+} from "@/lib/client/fast-cache";
+import { broadcastPortalSync } from "@/lib/client/use-realtime";
 import {
   DEFAULT_TIER_PANELS,
   DEFAULT_TIER_PERMISSIONS,
@@ -327,6 +332,30 @@ export function StaffAdminClient({
     }
   }, []);
 
+  const detailsUserRef = useRef<StaffUserRow | null>(null);
+  detailsUserRef.current = detailsUser;
+
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ topic?: string; topics?: string[] }>).detail;
+      const topics = detail?.topics ?? (detail?.topic ? [detail.topic] : []);
+      if (
+        topics.length === 0 ||
+        topics.some((t) =>
+          ["profiles", "user_invitations", "audit", "factory_reset", "reconnect"].includes(t)
+        )
+      ) {
+        invalidateFastCache("admin:staff");
+        void loadUsers();
+        if (detailsUserRef.current) {
+          void loadUserDetails(detailsUserRef.current);
+        }
+      }
+    };
+    window.addEventListener("portal:realtime-sync", handler);
+    return () => window.removeEventListener("portal:realtime-sync", handler);
+  }, [loadUsers, loadUserDetails]);
+
   const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     setInviting(true);
@@ -627,6 +656,7 @@ export function StaffAdminClient({
       const json = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(json.error || "Profile update failed");
       setEditingUser(null);
+      broadcastPortalSync("profiles", editingUser.id);
       await loadUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Profile update failed");

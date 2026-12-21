@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { isValidIanaTimeZone } from "@/lib/domain/time";
 import { assertMainAdminOrSensitiveApproval, requireAdmin } from "@/lib/server/auth";
-import { getAppSettings, queryCurrencies, writeSystemAudit } from "@/lib/server/db";
+import { emitRealtimeSignal, getAppSettings, queryCurrencies, writeSystemAudit } from "@/lib/server/db";
 import { handleApiError, jsonNoStore } from "@/lib/server/http";
 import { execServiceQuery, queryWithActor } from "@/lib/server/local-pg";
 import { fetchAdminSettingsData } from "@/lib/server/portal-loaders";
@@ -155,6 +155,7 @@ export async function PATCH(req: NextRequest) {
       getAppSettings(actor),
       queryCurrencies(actor),
     ]);
+    await emitRealtimeSignal(["app_settings", "currencies", "audit"], "settings", "update");
     return jsonNoStore({ settings, currencies });
   } catch (err) {
     return handleApiError(err);
@@ -215,6 +216,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     await writeSystemAudit(actor, "currency.delete", "currencies", code, { code }, null);
+    await emitRealtimeSignal(["app_settings", "currencies", "audit"], code, "currency_delete");
     const [settings, currencies] = await Promise.all([getAppSettings(actor), queryCurrencies(actor)]);
     return jsonNoStore({ settings, currencies });
   } catch (err) {

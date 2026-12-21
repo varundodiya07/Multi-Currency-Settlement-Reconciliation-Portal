@@ -16,7 +16,7 @@ import {
   verifyUserAccountPassword,
 } from "@/lib/server/auth";
 import { encryptSensitiveValue } from "@/lib/server/crypto";
-import { writeSystemAudit } from "@/lib/server/db";
+import { emitRealtimeSignal, writeSystemAudit } from "@/lib/server/db";
 import { handleApiError, jsonNoStore, resolveRequestOrigin } from "@/lib/server/http";
 import {
   buildInvitationLink,
@@ -267,7 +267,7 @@ export async function POST(req: NextRequest) {
         return jsonNoStore({ error: `Staff ID "${body.staffCode}" is already assigned.` }, 409);
       }
 
-      const { data: createdAuth, error: createErr } = await admin.auth.admin.createUser({
+      let { data: createdAuth, error: createErr } = await admin.auth.admin.createUser({
         email,
         email_confirm: true,
         user_metadata: {
@@ -278,7 +278,42 @@ export async function POST(req: NextRequest) {
           invite_pending: true,
         },
       });
-      if (createErr || !createdAuth.user) {
+      if (
+        (createErr || !createdAuth?.user) &&
+        /already.*registered|exists/i.test(createErr?.message || "")
+      ) {
+        const { data: listedUsers } = await admin.auth.admin.listUsers({
+          page: 1,
+          perPage: 1000,
+        });
+        const orphanAuth = (listedUsers?.users ?? []).find(
+          (u) => (u.email || "").toLowerCase() === email
+        );
+        if (orphanAuth) {
+          const { data: orphanProf } = await admin
+            .from("profiles")
+            .select("id")
+            .eq("id", orphanAuth.id)
+            .single();
+          if (!orphanProf) {
+            await admin.auth.admin.deleteUser(orphanAuth.id).catch(() => undefined);
+            const retried = await admin.auth.admin.createUser({
+              email,
+              email_confirm: true,
+              user_metadata: {
+                full_name: body.fullName,
+                role: evalRes.resolvedRole,
+                account_tier: evalRes.resolvedTier,
+                staff_code: body.staffCode,
+                invite_pending: true,
+              },
+            });
+            createdAuth = retried.data;
+            createErr = retried.error;
+          }
+        }
+      }
+      if (createErr || !createdAuth?.user) {
         return jsonNoStore({ error: createErr?.message || "Failed to create invited account" }, 400);
       }
       createdUserId = createdAuth.user.id;
@@ -319,16 +354,29 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const invite = await createInvitationRecord({
-      userId: createdUserId,
-      email,
-      assignedTier: evalRes.resolvedTier,
-      assignedPermissions: evalRes.resolvedPermissions,
-      assignedPanels: panelEval.panels,
-      prefillData: prefillPayload,
-      expiryHours: body.expiryHours,
-      createdBy: actor.id,
-    });
+    let invite: Awaited<ReturnType<typeof createInvitationRecord>>;
+    try {
+      invite = await createInvitationRecord({
+        userId: createdUserId,
+        email,
+        assignedTier: evalRes.resolvedTier,
+        assignedPermissions: evalRes.resolvedPermissions,
+        assignedPanels: panelEval.panels,
+        prefillData: prefillPayload,
+        expiryHours: body.expiryHours,
+        createdBy: actor.id,
+      });
+    } catch (invErr) {
+      if (isLocalDevDbMode()) {
+        await execServiceQuery(`DELETE FROM public.profiles WHERE id = $1`, [createdUserId]).catch(() => undefined);
+        await execServiceQuery(`DELETE FROM auth.users WHERE id = $1`, [createdUserId]).catch(() => undefined);
+      } else {
+        const adminCleanup = createSupabaseAdminClient();
+        await adminCleanup.from("profiles").delete().eq("id", createdUserId);
+        await adminCleanup.auth.admin.deleteUser(createdUserId).catch(() => undefined);
+      }
+      throw invErr;
+    }
 
     await writeSystemAudit(actor, "user.invite_created", "profiles", createdUserId, null, {
       invitation_id: invite.id,
@@ -344,6 +392,11 @@ export async function POST(req: NextRequest) {
       expires_at: invite.expiresAt,
       authorized_by_main_admin_totp: authorizedByMainAdminCode,
     });
+    await emitRealtimeSignal(
+      ["profiles", "user_invitations", "audit"],
+      createdUserId,
+      "invite_created"
+    );
 
     const invitePath = `/accept-invite?email=${encodeURIComponent(email)}&token=${encodeURIComponent(invite.rawToken)}`;
     const inviteUrl = buildInvitationLink(resolveRequestOrigin(req), invite.rawToken, email);
