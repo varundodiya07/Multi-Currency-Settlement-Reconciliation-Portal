@@ -16,10 +16,6 @@ next-env.d.ts
 .env.development.local
 .env.test.local
 .env.production.local
-.env.example
-.env
-.env.*
-!.env.example
 # Local dev database & private storage artifacts
 .local-data/
 playwright-report/
