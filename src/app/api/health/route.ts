@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { execServiceQuery } from "@/lib/server/local-pg";
 import { isLocalDevDbMode } from "@/lib/server/runtime";
+import { describeSafeStartupError } from "@/lib/server/runtime-error";
 import { createSupabaseAdminClient } from "@/lib/server/supabase";
 
 export const dynamic = "force-dynamic";
@@ -24,9 +25,10 @@ export async function GET() {
       { ok: true, mode, ts: new Date().toISOString() },
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );
-  } catch {
+  } catch (err) {
+    const diag = describeSafeStartupError(err);
     return NextResponse.json(
-      { ok: false, mode, error: "Backend unavailable" },
+      { ok: false, mode, error: diag.summary },
       { status: 503, headers: { "Cache-Control": "no-store" } }
     );
   }

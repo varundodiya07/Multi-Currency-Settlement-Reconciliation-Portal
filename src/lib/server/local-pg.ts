@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { PGlite, type Results } from "@electric-sql/pglite";
+import type { PGlite, Results } from "@electric-sql/pglite";
+import { isLocalDevDbMode } from "./runtime";
 
 const globalForPg = globalThis as unknown as {
   __settlementPgPromise?: Promise<PGlite>;
@@ -81,10 +82,16 @@ async function applyPendingMigrations(db: PGlite): Promise<void> {
 }
 
 async function initLocalPg(): Promise<PGlite> {
+  if (!isLocalDevDbMode() && process.env.NODE_ENV !== "test") {
+    throw new Error(
+      "Local PostgreSQL (PGlite) is disabled in Cloud deployment mode. Verify Supabase environment variables and keep LOCAL_DEV_DB=0."
+    );
+  }
+  const { PGlite: PGliteCtor } = await import("@electric-sql/pglite");
   const dataDir = getDataDir();
   fs.mkdirSync(dataDir, { recursive: true });
 
-  const db = new PGlite(dataDir);
+  const db = new PGliteCtor(dataDir);
   await db.waitReady;
   await applyPendingMigrations(db);
   return db;

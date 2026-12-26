@@ -6,8 +6,30 @@ const globalForSecret = globalThis as unknown as {
   __settlementPersistentLocalSecret?: string;
 };
 
+function sanitizeEnvValue(raw: string | undefined): string {
+  const trimmed = raw?.trim() ?? "";
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 export function isLocalDevDbMode(): boolean {
-  return process.env.LOCAL_DEV_DB === "1";
+  if (process.env.LOCAL_DEV_DB !== "1") {
+    return false;
+  }
+  // Vercel Serverless uses read-only lambdas; never run local PGlite when cloud Supabase credentials are configured
+  if (
+    process.env.VERCEL === "1" &&
+    sanitizeEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL) &&
+    sanitizeEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function getSupabaseEnv(): {
@@ -15,20 +37,25 @@ export function getSupabaseEnv(): {
   anonKey: string;
   serviceRoleKey: string;
 } {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const url = sanitizeEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const anonKey = sanitizeEnvValue(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+  const serviceRoleKey = sanitizeEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
 
   if (!url || !anonKey) {
     throw new Error(
-      "Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY. Configure .env.local or set LOCAL_DEV_DB=1 for offline local mode."
+      "Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY in deployment environment variables."
+    );
+  }
+  if (!/^https?:\/\//i.test(url) || url.includes("your-project-ref.supabase.co")) {
+    throw new Error(
+      "Invalid NEXT_PUBLIC_SUPABASE_URL configured in deployment environment variables."
     );
   }
 
   return {
     url,
     anonKey,
-    serviceRoleKey: serviceRoleKey || "",
+    serviceRoleKey,
   };
 }
 
