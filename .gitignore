@@ -16,6 +16,10 @@ next-env.d.ts
 .env.development.local
 .env.test.local
 .env.production.local
+<<<<<<< HEAD
+=======
+
+>>>>>>> 553897f (Secure environment variables)
 # Local dev database & private storage artifacts
 .local-data/
 playwright-report/
