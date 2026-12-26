@@ -49,27 +49,27 @@ const CATEGORY_META: Record<
   transaction: {
     label: "Transaction",
     Icon: FilePlus2,
-    badgeCls: "bg-sky-100 text-sky-800 border-sky-200",
+    badgeCls: "bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border-indigo-500/30",
   },
   settlement: {
     label: "Settlement",
     Icon: Landmark,
-    badgeCls: "bg-teal-100 text-teal-800 border-teal-200",
+    badgeCls: "bg-cyan-500/12 text-cyan-700 dark:text-cyan-300 border-cyan-500/30",
   },
   chargeback: {
     label: "Chargeback",
     Icon: ShieldAlert,
-    badgeCls: "bg-rose-100 text-rose-800 border-rose-200",
+    badgeCls: "bg-red-500/12 text-red-700 dark:text-red-300 border-red-500/30",
   },
   security: {
     label: "Security",
     Icon: ShieldCheck,
-    badgeCls: "bg-amber-100 text-amber-900 border-amber-200",
+    badgeCls: "bg-amber-500/12 text-amber-800 dark:text-amber-300 border-amber-500/30",
   },
   system: {
     label: "System",
     Icon: Activity,
-    badgeCls: "bg-slate-100 text-slate-700 border-slate-200",
+    badgeCls: "bg-slate-500/10 text-slate-700 dark:text-zinc-300 border-slate-300 dark:border-white/12",
   },
 };
 

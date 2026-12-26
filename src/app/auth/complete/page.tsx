@@ -115,7 +115,7 @@ function AuthCompleteInner() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#060913] px-4 py-10 text-slate-100">
-      <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#0d1424]/90 p-7 shadow-2xl backdrop-blur-xl">
+      <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#121215] p-7 shadow-2xl">
         <div className="mb-5 flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-500/15 text-teal-400 border border-teal-500/30">
             <KeyRound className="h-5 w-5" />
@@ -155,7 +155,7 @@ function AuthCompleteInner() {
           <div className="mt-5 flex flex-wrap gap-3">
             <Link
               href="/forgot-password"
-              className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl bg-teal-600 px-4 text-sm font-medium text-white hover:bg-teal-500 transition-colors"
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl bg-gradient-to-r from-[#6366F1] to-[#06B6D4] px-4 text-sm font-medium text-white hover:opacity-95 transition-all"
             >
               Request Reset Link
             </Link>

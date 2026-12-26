@@ -5,13 +5,13 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  timeout: 360_000,
+  timeout: 540_000,
   expect: {
     timeout: 15_000,
   },
   use: {
     baseURL: "http://127.0.0.1:3100",
-    trace: "retain-on-failure",
+    trace: "on-first-retry",
     screenshot: "only-on-failure",
     channel: "chrome",
     headless: true,

@@ -48,8 +48,8 @@ function CurrencyMedallion({ symbol, className = "" }: MedallionProps) {
         <defs>
           <radialGradient id={`coin-bg-${symbol.charCodeAt(0)}`} cx="38%" cy="32%" r="72%">
             <stop offset="0%" stopColor="#FFFFFF" />
-            <stop offset="72%" stopColor="#F5F7FD" />
-            <stop offset="100%" stopColor="#E4ECFC" />
+            <stop offset="72%" stopColor="#F5F7FF" />
+            <stop offset="100%" stopColor="#E0E7FF" />
           </radialGradient>
         </defs>
 
@@ -59,7 +59,7 @@ function CurrencyMedallion({ symbol, className = "" }: MedallionProps) {
           cy={cy}
           r={66}
           fill={`url(#coin-bg-${symbol.charCodeAt(0)})`}
-          stroke="#CBD8F6"
+          stroke="#C7D2FE"
           strokeWidth="2.5"
           className="auth-coin-rim"
         />
@@ -67,13 +67,13 @@ function CurrencyMedallion({ symbol, className = "" }: MedallionProps) {
           cx={cx}
           cy={cy}
           r={61.5}
-          stroke="#9BB7FA"
+          stroke="#818CF8"
           strokeWidth="1"
           strokeDasharray="2.5 2.5"
         />
 
         {/* Guilloche rosette lattice */}
-        <g stroke="#2959EC" strokeOpacity="0.28" strokeWidth="0.9">
+        <g stroke="#6366F1" strokeOpacity="0.3" strokeWidth="0.9">
           {outerScallops.map((pt, idx) => (
             <line key={`l-${idx}`} x1={pt.x1} y1={pt.y1} x2={pt.x2} y2={pt.y2} />
           ))}
@@ -85,7 +85,7 @@ function CurrencyMedallion({ symbol, className = "" }: MedallionProps) {
           })}
         </g>
 
-        <g stroke="#1D4ED8" strokeOpacity="0.22" strokeWidth="0.8">
+        <g stroke="#06B6D4" strokeOpacity="0.25" strokeWidth="0.8">
           {spokes.map((s, idx) => (
             <line key={`s-${idx}`} x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} />
           ))}
@@ -96,8 +96,8 @@ function CurrencyMedallion({ symbol, className = "" }: MedallionProps) {
           cx={cx}
           cy={cy}
           r={48}
-          stroke="#1D4ED8"
-          strokeOpacity="0.32"
+          stroke="#6366F1"
+          strokeOpacity="0.35"
           strokeWidth="1.1"
         />
         <circle
@@ -105,9 +105,9 @@ function CurrencyMedallion({ symbol, className = "" }: MedallionProps) {
           cy={cy}
           r={33}
           fill="#FFFFFF"
-          fillOpacity="0.92"
-          stroke="#1040D8"
-          strokeOpacity="0.45"
+          fillOpacity="0.94"
+          stroke="#4F46E5"
+          strokeOpacity="0.48"
           strokeWidth="1.25"
           className="auth-coin-core"
         />
@@ -117,10 +117,10 @@ function CurrencyMedallion({ symbol, className = "" }: MedallionProps) {
           x={cx}
           y={cy + 14}
           textAnchor="middle"
-          fill="#0F3EE4"
+          fill="#4F46E5"
           fontSize="40"
-          fontWeight="600"
-          fontFamily="ui-sans-serif, system-ui, -apple-system, sans-serif"
+          fontWeight="700"
+          fontFamily="var(--font-sans), ui-sans-serif, system-ui, sans-serif"
           className="auth-coin-glyph"
         >
           {symbol}
@@ -213,19 +213,19 @@ export function AuthBackdropShell({
         className="pointer-events-none absolute inset-0 h-full w-full select-none"
         fill="none"
       >
-        <g stroke="#1040D8" strokeWidth="0.95" className="auth-wave-group">
+        <g stroke="#6366F1" strokeWidth="0.95" className="auth-wave-group">
           {PRIMARY_WAVE_LINES.map((line, i) => (
             <path key={`pw-${i}`} d={line.d} strokeOpacity={line.opacity} />
           ))}
         </g>
 
-        <g stroke="#1D4ED8" strokeWidth="0.8" className="auth-wave-group">
+        <g stroke="#4F46E5" strokeWidth="0.8" className="auth-wave-group">
           {SECONDARY_WAVE_LINES.map((line, i) => (
             <path key={`sw-${i}`} d={line.d} strokeOpacity={line.opacity} />
           ))}
         </g>
 
-        <g stroke="#2563EB" strokeWidth="0.75" className="auth-wave-group">
+        <g stroke="#06B6D4" strokeWidth="0.75" className="auth-wave-group">
           {ACCENT_TOP_LINES.map((line, i) => (
             <path key={`tw-${i}`} d={line.d} strokeOpacity={line.opacity} />
           ))}
@@ -234,7 +234,7 @@ export function AuthBackdropShell({
         {/* Delicate dashed orbital arcs & nodes */}
         <path
           d="M 40 535 Q 250 385 450 340"
-          stroke="#1040D8"
+          stroke="#6366F1"
           strokeOpacity="0.45"
           strokeWidth="1.25"
           strokeDasharray="4 6"
@@ -242,7 +242,7 @@ export function AuthBackdropShell({
         />
         <path
           d="M 965 245 Q 1120 120 1220 35"
-          stroke="#1040D8"
+          stroke="#06B6D4"
           strokeOpacity="0.45"
           strokeWidth="1.25"
           strokeDasharray="4 6"
@@ -250,7 +250,7 @@ export function AuthBackdropShell({
         />
         <path
           d="M 1075 495 Q 1245 550 1385 680"
-          stroke="#1040D8"
+          stroke="#6366F1"
           strokeOpacity="0.4"
           strokeWidth="1.25"
           strokeDasharray="4 6"
@@ -258,19 +258,19 @@ export function AuthBackdropShell({
         />
         <path
           d="M 290 885 Q 520 820 715 710"
-          stroke="#1040D8"
+          stroke="#06B6D4"
           strokeOpacity="0.4"
           strokeWidth="1.25"
           strokeDasharray="4 6"
           className="auth-wave-orbit"
         />
 
-        {/* Orbital blue dots */}
-        <circle cx="290" cy="396" r="4" fill="#0F3EE4" />
-        <circle cx="1115" cy="126" r="4" fill="#0F3EE4" />
-        <circle cx="1365" cy="662" r="4" fill="#0F3EE4" />
-        <circle cx="540" cy="804" r="4" fill="#0F3EE4" />
-        <circle cx="94" cy="488" r="3.2" fill="#2959EC" fillOpacity="0.75" />
+        {/* Orbital indicator dots */}
+        <circle cx="290" cy="396" r="4" fill="#6366F1" />
+        <circle cx="1115" cy="126" r="4" fill="#06B6D4" />
+        <circle cx="1365" cy="662" r="4" fill="#6366F1" />
+        <circle cx="540" cy="804" r="4" fill="#06B6D4" />
+        <circle cx="94" cy="488" r="3.2" fill="#818CF8" fillOpacity="0.8" />
       </svg>
 
       {/* Ornate currency medallions positioned around centered card (no trademarks) */}
@@ -307,8 +307,8 @@ export function AuthBackdropShell({
             </>
           ) : (
             <>
-              <Moon className="h-3.5 w-3.5 text-teal-700" />
-              <span>AMOLED Dark</span>
+              <Moon className="h-3.5 w-3.5 text-[#6366F1]" />
+              <span>Obsidian Dark</span>
             </>
           )}
         </button>

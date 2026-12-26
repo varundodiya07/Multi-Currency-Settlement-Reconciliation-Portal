@@ -27,6 +27,7 @@ export function broadcastPortalSync(topic: string, recordId = "all"): void {
 
 export function useRealtimeSync(options: {
   enabled: boolean;
+  runtimeMode?: "local" | "supabase";
   topics: string[];
   onRefresh: (topic: string) => void;
 }) {
@@ -57,7 +58,7 @@ export function useRealtimeSync(options: {
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let wsSubscribed = false;
 
-    const supabase = getSupabaseBrowserClient();
+    const supabase = getSupabaseBrowserClient(options.runtimeMode);
     const watchedTopics = new Set(topicsKey.split(",").filter(Boolean));
 
     const emitTopic = (topic: string) => {
@@ -117,6 +118,44 @@ export function useRealtimeSync(options: {
       }
     }
 
+    const runSignalPoll = async (updateCloudLiveStatus = false) => {
+      if (closed || !navigator.onLine) {
+        return;
+      }
+      try {
+        const res = await fetch(`/api/realtime/poll?since=${pollCursorRef.current}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          latestId?: number;
+          events?: Array<{ id: number; topic: string }>;
+        };
+        if (typeof json.latestId === "number" && json.latestId > pollCursorRef.current) {
+          pollCursorRef.current = json.latestId;
+        }
+        const seen = new Set<string>();
+        for (const ev of json.events ?? []) {
+          if (ev.id > pollCursorRef.current) pollCursorRef.current = ev.id;
+          if (ev.topic && !seen.has(ev.topic)) {
+            seen.add(ev.topic);
+            emitTopic(ev.topic);
+          }
+        }
+        if (
+          updateCloudLiveStatus &&
+          supabase &&
+          !wsSubscribed &&
+          (await probeBackendHealth()) &&
+          !closed
+        ) {
+          setStatus("live");
+        }
+      } catch {
+        // Non-fatal fallback polling error
+      }
+    };
+
     const connectSse = () => {
       if (closed || supabase) return;
       if (!navigator.onLine) {
@@ -142,6 +181,7 @@ export function useRealtimeSync(options: {
         failureCountRef.current = 0;
         setStatus("live");
         setLastSyncAt(new Date().toISOString());
+        void runSignalPoll(false);
         if (hadDisconnectRef.current) {
           hadDisconnectRef.current = false;
           emitTopic("reconnect");
@@ -239,37 +279,7 @@ export function useRealtimeSync(options: {
       let authSub: { subscription: { unsubscribe: () => void } } | null = null;
       let tickCount = 0;
 
-      const runCloudPoll = async () => {
-        if (closed || !navigator.onLine || document.visibilityState !== "visible") {
-          return;
-        }
-        try {
-          const res = await fetch(`/api/realtime/poll?since=${pollCursorRef.current}`, {
-            cache: "no-store",
-          });
-          if (!res.ok) return;
-          const json = (await res.json()) as {
-            latestId?: number;
-            events?: Array<{ id: number; topic: string }>;
-          };
-          if (typeof json.latestId === "number" && json.latestId > pollCursorRef.current) {
-            pollCursorRef.current = json.latestId;
-          }
-          const seen = new Set<string>();
-          for (const ev of json.events ?? []) {
-            if (ev.id > pollCursorRef.current) pollCursorRef.current = ev.id;
-            if (ev.topic && !seen.has(ev.topic)) {
-              seen.add(ev.topic);
-              emitTopic(ev.topic);
-            }
-          }
-          if (!wsSubscribed && (await probeBackendHealth()) && !closed) {
-            setStatus("live");
-          }
-        } catch {
-          // Non-fatal fallback polling error
-        }
-      };
+      const runCloudPoll = () => runSignalPoll(true);
 
       const initCloudRealtime = async () => {
         try {
@@ -371,6 +381,12 @@ export function useRealtimeSync(options: {
     }
 
     connectSse();
+    // Resilient lightweight cursor catch-up for local SSE mode so cross-context signals never stall
+    pollTimer = setInterval(() => {
+      if (!closed && failureCountRef.current === 0) {
+        void runSignalPoll(false);
+      }
+    }, 2000);
 
     return () => {
       closed = true;
@@ -382,7 +398,7 @@ export function useRealtimeSync(options: {
       if (retryTimer) clearTimeout(retryTimer);
       es?.close();
     };
-  }, [options.enabled, topicsKey, retrySeq]);
+  }, [options.enabled, options.runtimeMode, topicsKey, retrySeq]);
 
   return { status, lastSyncAt, retryConnection };
 }

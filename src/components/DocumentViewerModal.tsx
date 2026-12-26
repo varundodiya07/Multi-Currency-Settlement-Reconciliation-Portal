@@ -81,11 +81,12 @@ export function DocumentViewerModal({
       aria-modal="true"
       aria-label={title || "Private Document Viewer"}
     >
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-        <div className="liquid-glass-header flex flex-wrap items-center justify-between gap-2 border-b border-white/15 px-4 py-3 text-white">
+      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl md:rounded-2xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-white/10 shadow-2xl">
+        <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-slate-300 dark:bg-zinc-700 md:hidden" aria-hidden="true" />
+        <div className="liquid-glass-header flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3 text-white rounded-none">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-teal-400 shrink-0" />
+              <ShieldCheck className="h-4 w-4 text-cyan-400 shrink-0" />
               <h2 className="truncate text-sm font-semibold">
                 {title || meta?.originalFilename || "Private Document"}
               </h2>

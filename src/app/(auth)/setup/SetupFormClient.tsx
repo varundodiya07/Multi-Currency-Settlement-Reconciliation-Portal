@@ -320,7 +320,7 @@ export function SetupFormClient({ requiresToken }: { requiresToken: boolean }) {
         <button
           type="submit"
           disabled={submitting}
-          className="flex w-full min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#0B3AE6] px-4 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#082FC0] focus:outline-none focus:ring-2 focus:ring-[#0B3AE6]/40 disabled:opacity-60"
+          className="flex w-full min-h-[48px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#6366F1] to-[#06B6D4] px-4 text-sm font-semibold text-white shadow-[0_8px_22px_-8px_rgba(99,102,241,0.6)] transition-all hover:opacity-95 focus:outline-none focus:ring-2 focus:ring-[#6366F1]/40 disabled:opacity-60"
         >
           <span>{submitting ? "Creating Main Admin..." : "Initialize Main Admin & Continue"}</span>
           {!submitting ? <ArrowRight className="h-4 w-4" /> : null}

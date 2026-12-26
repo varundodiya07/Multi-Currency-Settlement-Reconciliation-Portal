@@ -3,6 +3,7 @@ import { PortalShell } from "@/components/PortalShell";
 import { DEFAULT_TIMEZONE } from "@/lib/domain/time";
 import { getSessionUser, hasAnyProfiles } from "@/lib/server/auth";
 import { getAppSettings } from "@/lib/server/db";
+import { isLocalDevDbMode } from "@/lib/server/runtime";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +37,11 @@ export default async function PortalLayout({
   }
 
   return (
-    <PortalShell user={user} businessTimezone={businessTimezone}>
+    <PortalShell
+      user={user}
+      businessTimezone={businessTimezone}
+      runtimeMode={isLocalDevDbMode() ? "local" : "supabase"}
+    >
       {children}
     </PortalShell>
   );

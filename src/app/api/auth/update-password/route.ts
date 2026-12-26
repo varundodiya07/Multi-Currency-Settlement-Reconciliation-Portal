@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
 
       await execServiceQuery(
         `INSERT INTO public.audit_events (actor_id, actor_email, actor_role, action, record_type, record_id, new_value)
-         VALUES ($1, $2, $3, 'auth.password_reset_completed', 'profiles', $1, $4::jsonb)`,
+         VALUES ($1::uuid, $2, $3, 'auth.password_reset_completed', 'profiles', $1::text, $4::jsonb)`,
         [profile.id, profile.email, profile.role, JSON.stringify({ email: profile.email })]
       );
 

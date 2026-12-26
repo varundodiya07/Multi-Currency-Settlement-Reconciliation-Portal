@@ -20,7 +20,7 @@ export async function emitRealtimeSignal(
 
   if (isLocalDevDbMode()) {
     for (const topic of uniqueTopics) {
-      broadcastLocalRealtimeSignal(topic, eventType, recordId);
+      broadcastLocalRealtimeSignal(topic, recordId, eventType);
     }
     return;
   }

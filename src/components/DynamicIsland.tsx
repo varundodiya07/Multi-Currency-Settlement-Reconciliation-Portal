@@ -678,7 +678,7 @@ export function DynamicIsland({
         >
           <div className="flex items-center justify-between gap-2 px-2.5 py-2 border-b border-white/10 mb-1.5">
             <div className="flex items-center gap-2 min-w-0">
-              <activeGroup.icon className="h-4 w-4 text-teal-400 shrink-0" />
+              <activeGroup.icon className="h-4 w-4 text-cyan-400 shrink-0" />
               <span className="truncate text-xs font-bold tracking-wide text-white">
                 {activeGroup.label}
               </span>
@@ -688,7 +688,7 @@ export function DynamicIsland({
                 <button
                   type="button"
                   onClick={() => navigateTo(`open-${activeGroup.id}`, activeGroup.href!)}
-                  className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-teal-500/20 px-2.5 text-[11px] font-semibold text-teal-200 hover:bg-teal-500/30"
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-indigo-500/25 border border-indigo-400/35 px-2.5 text-[11px] font-semibold text-indigo-100 hover:bg-indigo-500/35"
                 >
                   Open
                   <ChevronRight className="h-3 w-3" />
@@ -725,18 +725,18 @@ export function DynamicIsland({
                       item.onTrigger();
                     }
                   }}
-                  className={`flex w-full min-h-[44px] items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${
+                  className={`flex w-full min-h-[44px] items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1] ${
                     isDanger
-                      ? "text-rose-200 hover:bg-rose-500/20"
-                      : "text-slate-100 hover:bg-white/10"
+                      ? "text-red-200 hover:bg-red-500/20"
+                      : "text-zinc-100 hover:bg-white/10"
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span
                       className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
                         isDanger
-                          ? "bg-rose-500/20 text-rose-300"
-                          : "bg-teal-500/15 text-teal-300"
+                          ? "bg-red-500/20 text-red-300"
+                          : "bg-indigo-500/18 text-cyan-300"
                       }`}
                     >
                       <Icon className="h-4 w-4" />
@@ -842,6 +842,7 @@ export function DynamicIsland({
                     triggerRefs.current[group.id] = el;
                   }}
                   type="button"
+                  disabled={!positionApi.mounted}
                   data-testid={`island-tab-${group.id}`}
                   aria-label={group.label}
                   aria-expanded={isExpanded}
@@ -849,7 +850,7 @@ export function DynamicIsland({
                   aria-current={routeMatched ? "page" : undefined}
                   onKeyDown={(e) => handlePillKeyDown(e, idx)}
                   onClick={() => handleToggleMenu(group)}
-                  className={`relative flex min-h-[44px] w-full items-center justify-center transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${
+                  className={`relative flex min-h-[44px] w-full items-center justify-center transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1] ${
                     positionApi.isMobile
                       ? "flex-col gap-0.5 rounded-2xl px-1 py-1 min-w-[44px]"
                       : isVertical
@@ -857,8 +858,8 @@ export function DynamicIsland({
                       : "gap-1.5 rounded-2xl px-3 py-1.5 min-w-[44px]"
                   } ${
                     isActive
-                      ? "bg-gradient-to-r from-teal-500/30 to-emerald-500/25 text-teal-200 shadow-[inset_0_0_0_1px_rgba(45,212,191,0.45)]"
-                      : "text-slate-200/85 hover:bg-white/10 hover:text-white"
+                      ? "bg-gradient-to-r from-[#6366F1]/35 to-[#06B6D4]/25 text-white shadow-[inset_0_0_0_1px_rgba(99,102,241,0.55)]"
+                      : "text-zinc-300/85 hover:bg-white/10 hover:text-white"
                   }`}
                 >
                   <span className="relative inline-flex items-center justify-center">
@@ -924,7 +925,7 @@ export function DynamicIsland({
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl bg-slate-900/60 px-2.5 text-[11px] font-medium text-slate-200"
             >
               <span className={`h-2 w-2 rounded-full ${statusBadge.dot}`} />
-              <statusBadge.Icon className="h-3.5 w-3.5 text-teal-300" />
+              <statusBadge.Icon className="h-3.5 w-3.5 text-cyan-400" />
               {!isVertical ? <span>{statusBadge.label}</span> : null}
             </div>
 

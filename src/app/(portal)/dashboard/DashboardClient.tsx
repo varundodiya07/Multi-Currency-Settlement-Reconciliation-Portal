@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   Archive,
@@ -11,10 +12,13 @@ import {
   Clock,
   Copy,
   Eye,
+  FilePlus2,
   Layers,
   RotateCcw,
   ShieldAlert,
   Trash2,
+  TrendingDown,
+  TrendingUp,
   X,
   XCircle,
 } from "lucide-react";
@@ -25,7 +29,12 @@ import { formatMoney, formatFxRate } from "@/lib/domain/decimal";
 import { formatDisplayDateTime, localDateTimeInputValue } from "@/lib/domain/time";
 import { formatWhatsAppSettlementSummary } from "@/lib/domain/whatsapp";
 import type { AccountView } from "@/lib/types";
-import { CurrencyAnalyticsChart } from "@/components/FintechCharts";
+import {
+  CurrencyAllocationBento,
+  CurrencyAnalyticsChart,
+  InteractiveSpreadSimulatorBento,
+  KpiSparkline,
+} from "@/components/FintechCharts";
 import { DashboardSkeleton } from "@/components/Skeletons";
 import { EmptyState, ErrorBanner, LoadingPanel } from "@/components/StateViews";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -625,27 +634,93 @@ export function DashboardClient({
     }
   };
 
+  const applyPeriodPreset = (preset: "today" | "7d" | "30d" | "ytd" | "all") => {
+    const todayStr = data?.business_today;
+    if (!todayStr || preset === "all") {
+      setDateFrom("");
+      setDateTo("");
+      return;
+    }
+    if (preset === "today") {
+      setDateFrom(todayStr);
+      setDateTo(todayStr);
+      return;
+    }
+    if (preset === "ytd") {
+      setDateFrom(`${todayStr.slice(0, 4)}-01-01`);
+      setDateTo(todayStr);
+      return;
+    }
+    const base = new Date(`${todayStr}T00:00:00Z`);
+    const offsetDays = preset === "7d" ? 6 : 29;
+    base.setUTCDate(base.getUTCDate() - offsetDays);
+    setDateFrom(base.toISOString().slice(0, 10));
+    setDateTo(todayStr);
+  };
+
   if (loading && !data) return <DashboardSkeleton />;
   if (error && !data) return <ErrorBanner message={error} onRetry={loadDashboard} />;
   if (!data) return null;
 
+  const grossUsdtNum = Number(data.kpis.total_gross_usdt) || 0;
+  const profitUsdtNum = Number(data.kpis.total_net_profit_usdt) || 0;
+  const marginPct = grossUsdtNum > 0 ? (profitUsdtNum / grossUsdtNum) * 100 : 0;
+  const grossSeries = data.currency_cards.map((c) => Math.max(0, Number(c.usdt_gross) || 0));
+  const profitSeries = data.currency_cards.map((c) => Number(c.usdt_net_profit) || 0);
+  const payableSeries = data.kpis.pending_payable_by_currency.map((c) => Math.max(0, Number(c.amount) || 0));
+  const cbSeries = data.kpis.chargeback_loss_by_currency.map((c) => Math.max(0, Number(c.amount) || 0));
+
   return (
     <div className="space-y-6">
-      {/* Header & Sticky Period Controls */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      {/* Executive Header & Period Presets */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-teal-700">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[#6366F1] dark:text-cyan-400">
             Admin Overview · Business Date {data.business_today} ({data.business_timezone || "Asia/Kolkata"})
           </p>
-          <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
+          <h1 className="mt-0.5 text-2xl font-bold tracking-[-0.02em] text-slate-900 dark:text-[#FAFAFA] sm:text-[28px]">
             Settlement Dashboard
           </h1>
-          <p className="mt-0.5 text-xs text-slate-500">{periodLabel}</p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-[#A1A1AA]">{periodLabel}</p>
         </div>
 
         <div className="flex flex-wrap items-end gap-2">
+          <div
+            role="group"
+            aria-label="Quick period presets"
+            className="inline-flex items-center rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#121215] p-0.5"
+          >
+            {(
+              [
+                { id: "today", label: "1D" },
+                { id: "7d", label: "7D" },
+                { id: "30d", label: "30D" },
+                { id: "ytd", label: "YTD" },
+                { id: "all", label: "ALL" },
+              ] as const
+            ).map((p) => {
+              const isAll = p.id === "all" && !dateFrom && !dateTo;
+              const isToday = p.id === "today" && dateFrom === data.business_today && dateTo === data.business_today;
+              const active = isAll || isToday;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyPeriodPreset(p.id)}
+                  className={`min-h-[34px] rounded-lg px-2.5 text-[11px] font-semibold transition-colors ${
+                    active
+                      ? "bg-gradient-to-r from-[#6366F1] to-[#06B6D4] text-white"
+                      : "text-slate-600 dark:text-[#A1A1AA] hover:text-slate-900 dark:hover:text-white"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+
           <div>
-            <label htmlFor="dash-from" className="block text-[11px] font-semibold text-slate-600">
+            <label htmlFor="dash-from" className="block text-[11px] font-semibold text-slate-600 dark:text-[#A1A1AA]">
               Period From
             </label>
             <input
@@ -653,11 +728,11 @@ export function DashboardClient({
               type="date"
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
-              className="mt-0.5 min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+              className="mt-0.5 min-h-[40px] rounded-xl border border-slate-300 dark:border-white/10 bg-white px-2.5 text-xs font-mono"
             />
           </div>
           <div>
-            <label htmlFor="dash-to" className="block text-[11px] font-semibold text-slate-600">
+            <label htmlFor="dash-to" className="block text-[11px] font-semibold text-slate-600 dark:text-[#A1A1AA]">
               Period To
             </label>
             <input
@@ -665,7 +740,7 @@ export function DashboardClient({
               type="date"
               value={dateTo}
               onChange={(e) => setDateTo(e.target.value)}
-              className="mt-0.5 min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+              className="mt-0.5 min-h-[40px] rounded-xl border border-slate-300 dark:border-white/10 bg-white px-2.5 text-xs font-mono"
             />
           </div>
           {(dateFrom || dateTo) ? (
@@ -675,49 +750,112 @@ export function DashboardClient({
                 setDateFrom("");
                 setDateTo("");
               }}
-              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               Clear
             </button>
           ) : null}
-          <button
-            type="button"
-            onClick={() => openPayoutModal("merchant")}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-teal-600 px-4 text-xs font-semibold text-white shadow-xs hover:bg-teal-700"
-          >
-            <Banknote className="h-4 w-4" />
-            Record Payout
-          </button>
-          <button
-            type="button"
-            onClick={() => openBulkModal(data)}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white shadow-xs hover:bg-slate-800"
-          >
-            <Layers className="h-4 w-4 text-teal-300" />
-            Bulk Settlement
-            {Object.values(selectedBulk).filter(Boolean).length > 0
-              ? ` (${Object.values(selectedBulk).filter(Boolean).length})`
-              : ""}
-          </button>
         </div>
       </div>
 
       {error ? <ErrorBanner message={error} onRetry={loadDashboard} /> : null}
 
-      {/* Top 4 KPI Cards */}
-      <section aria-label="Key Performance Indicators" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <p className="text-xs font-semibold text-slate-500">Total Gross Volume (Period)</p>
-          <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums" data-testid="kpi-gross-usdt">
-            {formatMoney(data.kpis.total_gross_usdt, 6, "USDT")}
-          </p>
-          <div className="mt-2 flex flex-wrap gap-1.5">
+      {/* Hero Summary Strip + Quick Action Pills */}
+      <section
+        aria-label="Hero Settlement Summary"
+        className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#121215] p-5 sm:p-6"
+      >
+        <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-500 dark:text-[#A1A1AA]">
+                Consolidated Settlement Volume
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
+                  marginPct < 0
+                    ? "bg-red-500/12 text-red-600 dark:text-red-400 border border-red-500/25"
+                    : "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25"
+                }`}
+              >
+                {marginPct < 0 ? (
+                  <TrendingDown className="h-3 w-3" />
+                ) : (
+                  <TrendingUp className="h-3 w-3" />
+                )}
+                {marginPct.toFixed(2)}% Net Spread Margin
+              </span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-baseline gap-3">
+              <p className="font-mono text-3xl sm:text-[42px] font-bold tracking-[-0.02em] leading-none text-slate-900 dark:text-[#FAFAFA] tabular-nums">
+                {formatMoney(data.kpis.total_gross_usdt, 6, "USDT")}
+              </p>
+              <span className="text-xs font-medium text-slate-500 dark:text-[#71717A]">
+                Net Profit:{" "}
+                <strong className="font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  {formatMoney(data.kpis.total_net_profit_usdt, 6, "USDT")}
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openPayoutModal("merchant")}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-teal-600 px-5 text-xs font-semibold text-white hover:opacity-95"
+            >
+              <Banknote className="h-4 w-4" />
+              Record Payout
+            </button>
+            <button
+              type="button"
+              onClick={() => openBulkModal(data)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-slate-900 px-5 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              <Layers className="h-4 w-4 text-cyan-300" />
+              Bulk Settlement
+              {Object.values(selectedBulk).filter(Boolean).length > 0
+                ? ` (${Object.values(selectedBulk).filter(Boolean).length})`
+                : ""}
+            </button>
+            <Link
+              href="/data-entry"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-slate-300 dark:border-white/12 bg-white dark:bg-[#18181B] px-4 text-xs font-semibold text-slate-700 dark:text-[#FAFAFA] hover:bg-slate-50"
+            >
+              <FilePlus2 className="h-4 w-4 text-[#6366F1]" />
+              New Entry
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* Top 4 Micro-KPI Cards with Gradient Sparklines (Mobile swipe carousel -> Desktop 4-col grid) */}
+      <section
+        aria-label="Key Performance Indicators"
+        className="flex w-full max-w-full min-w-0 gap-3 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1 md:grid md:grid-cols-2 xl:grid-cols-4 md:overflow-visible md:pb-0"
+      >
+        <div className="min-w-[260px] flex-1 snap-start md:min-w-0 rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#121215] p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-500 dark:text-[#A1A1AA]">
+                Total Gross Volume (Period)
+              </p>
+              <p className="mt-1.5 font-mono text-xl font-bold tracking-[-0.02em] text-slate-900 dark:text-[#FAFAFA] tabular-nums" data-testid="kpi-gross-usdt">
+                {formatMoney(data.kpis.total_gross_usdt, 6, "USDT")}
+              </p>
+            </div>
+            <div className="w-20 shrink-0">
+              <KpiSparkline values={grossSeries} tone="indigo" idSuffix="gross" />
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
             {data.kpis.gross_by_currency
               .filter((c) => Number(c.amount) !== 0)
               .map((c) => (
                 <span
                   key={c.currency_code}
-                  className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 tabular-nums"
+                  className="rounded-md bg-slate-100 dark:bg-[#18181B] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:text-[#A1A1AA] tabular-nums"
                 >
                   {formatMoney(c.amount, c.decimal_scale, c.currency_code)}
                 </span>
@@ -725,28 +863,46 @@ export function DashboardClient({
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <p className="text-xs font-semibold text-slate-500">Total Net Profit (Period · Admin)</p>
-          <p className="mt-1.5 text-xl font-bold text-teal-700 tabular-nums" data-testid="kpi-profit-usdt">
-            {formatMoney(data.kpis.total_net_profit_usdt, 6, "USDT")}
-          </p>
-          <p className="mt-2 text-[11px] text-slate-500">
+        <div className="min-w-[260px] flex-1 snap-start md:min-w-0 rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#121215] p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-500 dark:text-[#A1A1AA]">
+                Total Net Profit (Period · Admin)
+              </p>
+              <p className="mt-1.5 font-mono text-xl font-bold tracking-[-0.02em] text-emerald-600 dark:text-emerald-400 tabular-nums" data-testid="kpi-profit-usdt">
+                {formatMoney(data.kpis.total_net_profit_usdt, 6, "USDT")}
+              </p>
+            </div>
+            <div className="w-20 shrink-0">
+              <KpiSparkline values={profitSeries} tone="emerald" idSuffix="profit" />
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-[#71717A]">
             Cleared transactions less active chargebacks. Matches Profit tab.
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <p className="text-xs font-semibold text-slate-500">Total Merchant Pending Payable (Live)</p>
-          <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums" data-testid="kpi-payable-usdt">
-            {formatMoney(data.kpis.total_pending_payable_usdt, 6, "USDT")}
-          </p>
-          <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className="min-w-[260px] flex-1 snap-start md:min-w-0 rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#121215] p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-500 dark:text-[#A1A1AA]">
+                Total Merchant Pending Payable (Live)
+              </p>
+              <p className="mt-1.5 font-mono text-xl font-bold tracking-[-0.02em] text-slate-900 dark:text-[#FAFAFA] tabular-nums" data-testid="kpi-payable-usdt">
+                {formatMoney(data.kpis.total_pending_payable_usdt, 6, "USDT")}
+              </p>
+            </div>
+            <div className="w-20 shrink-0">
+              <KpiSparkline values={payableSeries} tone="cyan" idSuffix="payable" />
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
             {data.kpis.pending_payable_by_currency
               .filter((c) => Number(c.amount) !== 0)
               .map((c) => (
                 <span
                   key={c.currency_code}
-                  className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 tabular-nums"
+                  className="rounded-md bg-slate-100 dark:bg-[#18181B] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:text-[#A1A1AA] tabular-nums"
                 >
                   {formatMoney(c.amount, c.decimal_scale, c.currency_code)}
                 </span>
@@ -754,18 +910,27 @@ export function DashboardClient({
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <p className="text-xs font-semibold text-slate-500">Chargeback & Penalty Loss (Period)</p>
-          <p className="mt-1.5 text-xl font-bold text-rose-700 tabular-nums" data-testid="kpi-chargeback-usdt">
-            {formatMoney(data.kpis.total_chargeback_loss_usdt, 6, "USDT")}
-          </p>
-          <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className="min-w-[260px] flex-1 snap-start md:min-w-0 rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#121215] p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-500 dark:text-[#A1A1AA]">
+                Chargeback &amp; Penalty Loss (Period)
+              </p>
+              <p className="mt-1.5 font-mono text-xl font-bold tracking-[-0.02em] text-red-600 dark:text-red-400 tabular-nums" data-testid="kpi-chargeback-usdt">
+                {formatMoney(data.kpis.total_chargeback_loss_usdt, 6, "USDT")}
+              </p>
+            </div>
+            <div className="w-20 shrink-0">
+              <KpiSparkline values={cbSeries} tone="coral" idSuffix="cb" />
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
             {data.kpis.chargeback_loss_by_currency
               .filter((c) => Number(c.amount) !== 0)
               .map((c) => (
                 <span
                   key={c.currency_code}
-                  className="rounded bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-800 tabular-nums"
+                  className="rounded-md bg-red-500/12 border border-red-500/20 px-2 py-0.5 font-mono text-[11px] font-medium text-red-700 dark:text-red-300 tabular-nums"
                 >
                   {formatMoney(c.amount, c.decimal_scale, c.currency_code)}
                 </span>
@@ -836,6 +1001,12 @@ export function DashboardClient({
 
       {/* Real-Time Multi-Currency Volume & Net Profit SVG Analytics Chart */}
       <CurrencyAnalyticsChart items={data.currency_cards} />
+
+      {/* Bento 2-Column Interactive Modules: Settlement Spread Simulator + Currency Mix Allocation */}
+      <section aria-label="Bento Treasury Modules" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <InteractiveSpreadSimulatorBento currencies={data.currency_cards} />
+        <CurrencyAllocationBento items={data.currency_cards} />
+      </section>
 
       {/* AI Risk & Suspicious Transaction Monitor */}
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5">

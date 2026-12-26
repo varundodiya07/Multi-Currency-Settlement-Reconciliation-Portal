@@ -46,6 +46,7 @@ import { useRealtimeSync, type RealtimeStatus } from "@/lib/client/use-realtime"
 import { useIslandPosition } from "@/lib/client/use-island-position";
 import { DynamicIsland } from "@/components/DynamicIsland";
 import { SmartHeader } from "@/components/SmartHeader";
+import { CommandPaletteModal } from "@/components/CommandPaletteModal";
 import {
   NotificationCenterDialog,
   type PortalNotificationRow,
@@ -125,16 +126,25 @@ function SyncPill({ status }: { status: RealtimeStatus }) {
 }
 
 export function PortalShell({
-  user,
+  user: initialUser,
   businessTimezone = DEFAULT_TIMEZONE,
+  runtimeMode,
   children,
 }: {
   user: SessionUser;
   businessTimezone?: string;
+  runtimeMode?: "local" | "supabase";
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const [user, setUser] = useState<SessionUser>(initialUser);
+  const liveUserRef = useRef<SessionUser>(initialUser);
+  useEffect(() => {
+    setUser(initialUser);
+    liveUserRef.current = initialUser;
+  }, [initialUser]);
+
   const [accountOpen, setAccountOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -219,6 +229,20 @@ export function PortalShell({
     []
   );
 
+  // Command Palette (Cmd+K / Ctrl+K)
+  const [cmdOpen, setCmdOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   // Main Admin Approval Dialog (triggered when Promoted Admin runs a Main-Admin-governed action)
   const [approvalReq, setApprovalReq] = useState<MainAdminApprovalRequestDetail | null>(null);
   const [approvalCode, setApprovalCode] = useState("");
@@ -282,7 +306,7 @@ export function PortalShell({
   }, [mobileSidebarOpen]);
 
   const toggleSidebarResponsive = useCallback(() => {
-    if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+    if (typeof window !== "undefined" && window.innerWidth >= 768) {
       setDesktopSidebarOpen((prev) => !prev);
     } else {
       setMobileSidebarOpen((prev) => !prev);
@@ -323,11 +347,21 @@ export function PortalShell({
 
   const pendingSyncTopicsRef = useRef<Set<string>>(new Set());
   const syncFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingAuthSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAuthSyncAtRef = useRef(0);
 
-  const verifyLiveSession = useCallback(async () => {
+  const verifyLiveSession = useCallback(async (force = false) => {
     const now = Date.now();
-    if (now - lastAuthSyncAtRef.current < 1200) return;
+    const elapsed = now - lastAuthSyncAtRef.current;
+    if (!force && elapsed < 350) {
+      if (!pendingAuthSyncTimerRef.current) {
+        pendingAuthSyncTimerRef.current = setTimeout(() => {
+          pendingAuthSyncTimerRef.current = null;
+          void verifyLiveSession(true);
+        }, Math.max(80, 400 - elapsed));
+      }
+      return;
+    }
     lastAuthSyncAtRef.current = now;
     try {
       const res = await fetch("/api/auth/me", { cache: "no-store" });
@@ -343,45 +377,44 @@ export function PortalShell({
       const latest = json.user;
       if (!latest) return;
 
+      const cur = liveUserRef.current;
       const panelsChanged =
         JSON.stringify(latest.allowedPanels ?? []) !==
-        JSON.stringify(user.allowedPanels ?? []);
+        JSON.stringify(cur.allowedPanels ?? []);
       const permsChanged =
         JSON.stringify(latest.permissions ?? {}) !==
-        JSON.stringify(user.permissions ?? {});
+        JSON.stringify(cur.permissions ?? {});
 
       if (
-        latest.role !== user.role ||
-        latest.isSuperAdmin !== user.isSuperAdmin ||
-        latest.accountTier !== user.accountTier ||
-        latest.fullName !== user.fullName ||
+        latest.role !== cur.role ||
+        latest.isSuperAdmin !== cur.isSuperAdmin ||
+        latest.accountTier !== cur.accountTier ||
+        latest.fullName !== cur.fullName ||
+        latest.email !== cur.email ||
+        latest.staffCode !== cur.staffCode ||
         panelsChanged ||
         permsChanged
       ) {
+        liveUserRef.current = latest;
+        setUser(latest);
         clearFastCache();
         router.refresh();
       }
     } catch {
       // Transient offline / network errors are handled by realtime connection watchdog
     }
-  }, [
-    router,
-    user.accountTier,
-    user.allowedPanels,
-    user.fullName,
-    user.isSuperAdmin,
-    user.permissions,
-    user.role,
-  ]);
+  }, [router]);
 
   useEffect(() => {
     return () => {
       if (syncFlushTimerRef.current) clearTimeout(syncFlushTimerRef.current);
+      if (pendingAuthSyncTimerRef.current) clearTimeout(pendingAuthSyncTimerRef.current);
     };
   }, []);
 
   const { status, retryConnection } = useRealtimeSync({
     enabled: true,
+    runtimeMode,
     topics: [
       "transactions",
       "accounts",
@@ -502,52 +535,56 @@ export function PortalShell({
         <div className="glass-ambient-orb-3 absolute -bottom-32 left-1/3 h-[440px] w-[440px] rounded-full" />
       </div>
 
-      {/* Mobile/Tablet Slide-Over Backdrop Scrim */}
+      {/* Mobile Slide-Over Backdrop Scrim (<768px) */}
       {mobileSidebarOpen ? (
         <div
           aria-hidden="true"
           onClick={() => setMobileSidebarOpen(false)}
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-40 bg-black/70 backdrop-blur-xs md:hidden"
         />
       ) : null}
 
-      {/* Collapsible & Scrollable Liquid Navy Glass Sidebar (Desktop + Slide-over Mobile Drawer) */}
+      {/* Fixed 240px Desktop / Compact 72px Tablet Icon-Only Rail / Mobile Drawer Sidebar */}
       <aside
         aria-label="Workspace sidebar"
-        className={`liquid-glass-sidebar glass-scrollbar fixed inset-y-0 left-0 z-50 lg:z-30 w-64 max-w-[85vw] h-dvh overflow-y-auto overflow-x-hidden overscroll-contain flex-col pb-4 text-slate-100 transition-transform duration-250 ease-out ${
-          mobileSidebarOpen ? "flex translate-x-0" : "hidden lg:flex"
-        } ${desktopSidebarOpen ? "lg:translate-x-0" : "lg:-translate-x-full lg:pointer-events-none"}`}
+        className={`liquid-glass-sidebar glass-scrollbar fixed inset-y-0 left-0 z-50 md:z-30 h-dvh overflow-y-auto overflow-x-hidden overscroll-contain flex-col pb-4 text-zinc-100 transition-all duration-200 ease-out ${
+          mobileSidebarOpen
+            ? "flex w-60 max-w-[85vw] translate-x-0"
+            : "hidden md:flex md:w-[72px] lg:w-60"
+        } ${desktopSidebarOpen ? "md:translate-x-0" : "md:-translate-x-full md:pointer-events-none"}`}
       >
-        <div className="flex items-center justify-between gap-2 px-4 py-4 border-b border-white/10 shrink-0">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-wider text-teal-300">
+        <div className="flex items-center justify-between gap-2 px-3.5 py-3.5 border-b border-white/8 shrink-0">
+          <div className={`min-w-0 flex-1 ${mobileSidebarOpen ? "" : "md:hidden lg:block"}`}>
+            <p className="truncate text-[10px] font-semibold uppercase tracking-[0.06em] text-cyan-400 whitespace-nowrap">
               Settlement Ops
             </p>
-            <h1 className="truncate text-sm font-bold text-white leading-tight">
+            <h1 className="truncate text-[13px] font-bold tracking-[-0.02em] text-white leading-tight">
               Reconciliation Portal
             </h1>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <SyncPill status={status} />
+          <div className="flex items-center gap-1 shrink-0">
+            <span className={mobileSidebarOpen ? "" : "md:hidden lg:inline-flex"}>
+              <SyncPill status={status} />
+            </span>
             <button
               type="button"
               data-testid="sidebar-close-btn"
               onClick={() => {
                 setMobileSidebarOpen(false);
-                if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+                if (typeof window !== "undefined" && window.innerWidth >= 768) {
                   setDesktopSidebarOpen(false);
                 }
               }}
               aria-label="Close sidebar menu"
               title="Close sidebar menu"
-              className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg border border-white/12 bg-white/8 text-slate-200 hover:bg-white/16 hover:text-white focus-visible:outline-2 focus-visible:outline-teal-400"
+              className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg border border-white/10 bg-[#18181B] text-zinc-300 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-[#6366F1]"
             >
               <PanelLeftClose className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10 shrink-0">
+        <div className={`flex items-center justify-between gap-2 px-3 lg:px-4 py-2.5 border-b border-white/8 shrink-0 ${mobileSidebarOpen ? "" : "md:flex-col lg:flex-row"}`}>
           <button
             type="button"
             onClick={() => {
@@ -555,12 +592,13 @@ export function PortalShell({
               void loadNotifications();
             }}
             aria-label="Open notifications"
-            className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/8 px-2.5 text-xs font-medium text-slate-100 backdrop-blur-md transition hover:bg-white/15"
+            title="Alerts & Notifications"
+            className="inline-flex min-h-[36px] flex-1 w-full items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#18181B] px-2.5 text-xs font-medium text-zinc-100 transition hover:bg-white/10"
           >
-            <Bell className="h-3.5 w-3.5 text-teal-300" />
-            <span>Alerts</span>
+            <Bell className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+            <span className={mobileSidebarOpen ? "" : "md:hidden lg:inline"}>Alerts</span>
             {unreadCount > 0 ? (
-              <span className="rounded-full bg-rose-500 px-1.5 py-0.2 text-[10px] font-bold text-white shadow-xs">
+              <span className="rounded-full bg-red-500 px-1.5 py-0.2 text-[10px] font-bold text-white">
                 {unreadCount}
               </span>
             ) : null}
@@ -571,14 +609,14 @@ export function PortalShell({
             onClick={toggleTheme}
             aria-label="Toggle dark mode"
             title={darkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}
-            className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/8 px-2.5 text-xs font-medium text-slate-100 backdrop-blur-md transition hover:bg-white/15"
+            className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#18181B] px-2.5 text-xs font-medium text-zinc-100 transition hover:bg-white/10 w-full lg:w-auto"
           >
-            {darkMode ? <Sun className="h-3.5 w-3.5 text-amber-300" /> : <Moon className="h-3.5 w-3.5 text-teal-300" />}
-            <span>{darkMode ? "Light" : "Dark"}</span>
+            {darkMode ? <Sun className="h-3.5 w-3.5 text-amber-300 shrink-0" /> : <Moon className="h-3.5 w-3.5 text-indigo-400 shrink-0" />}
+            <span className={mobileSidebarOpen ? "" : "md:hidden lg:inline"}>{darkMode ? "Light" : "Dark"}</span>
           </button>
         </div>
 
-        <nav aria-label="Primary navigation" className="flex-1 px-3 py-4 space-y-1.5 shrink-0">
+        <nav aria-label="Primary navigation" className="flex-1 px-2.5 lg:px-3 py-4 space-y-1.5 shrink-0">
           {tabs.map((item) => {
             const Icon = item.icon;
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
@@ -586,39 +624,41 @@ export function PortalShell({
               <Link
                 key={item.href}
                 href={item.href}
+                title={item.label}
                 onClick={() => setMobileSidebarOpen(false)}
-                className={`flex min-h-[44px] items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium border transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-400 ${
+                className={`flex min-h-[44px] items-center ${mobileSidebarOpen ? "justify-start" : "md:justify-center lg:justify-start"} gap-3 rounded-xl px-3 py-2.5 text-sm font-medium border transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6366F1] ${
                   active
-                    ? "border-teal-300/35 bg-gradient-to-r from-teal-500/90 to-emerald-600/85 text-white shadow-[0_10px_24px_-8px_rgba(20,184,166,0.6),inset_0_1px_0_rgba(255,255,255,0.28)]"
-                    : "border-transparent text-slate-300 hover:border-white/12 hover:bg-white/10 hover:text-white"
+                    ? "border-indigo-400/40 bg-gradient-to-r from-[#6366F1] to-[#06B6D4] text-white shadow-[0_8px_22px_-8px_rgba(99,102,241,0.65),inset_0_1px_0_rgba(255,255,255,0.22)]"
+                    : "border-transparent text-zinc-400 hover:border-white/10 hover:bg-[#18181B] hover:text-white"
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className={mobileSidebarOpen ? "" : "md:sr-only lg:not-sr-only"}>{item.label}</span>
               </Link>
             );
           })}
         </nav>
 
         {/* Scrollable & Collapsible Account Menu in Sidebar Footer */}
-        <div className="border-t border-white/10 p-3 relative shrink-0">
+        <div className="border-t border-white/8 p-2.5 lg:p-3 relative shrink-0">
           <button
             type="button"
             onClick={() => setAccountOpen((o) => !o)}
             aria-expanded={accountOpen}
-            className="flex w-full min-h-[48px] items-center justify-between gap-2 rounded-xl border border-white/12 bg-white/8 px-3 py-2 text-left backdrop-blur-md transition hover:bg-white/14 focus-visible:outline-2 focus-visible:outline-teal-400"
+            title={`${user.fullName} (${user.role})`}
+            className="flex w-full min-h-[48px] items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#18181B] px-2.5 lg:px-3 py-2 text-left transition hover:border-indigo-500/35 focus-visible:outline-2 focus-visible:outline-[#6366F1]"
           >
-            <div className="min-w-0">
+            <div className={`min-w-0 ${mobileSidebarOpen ? "" : "md:hidden lg:block"}`}>
               <p className="truncate text-xs font-semibold text-white">{user.fullName}</p>
-              <p className="truncate text-[11px] text-slate-300">{user.email}</p>
+              <p className="truncate text-[11px] text-zinc-400">{user.email}</p>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <span className="rounded-md border border-teal-400/25 bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-teal-200">
+            <div className="flex items-center gap-1.5 shrink-0 mx-auto lg:mx-0">
+              <span className={`rounded-md border border-indigo-400/30 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-indigo-200 ${mobileSidebarOpen ? "" : "md:hidden lg:inline-block"}`}>
                 {user.role}
               </span>
               <ChevronDown
-                className={`h-4 w-4 text-slate-300 transition-transform duration-200 ${
-                  accountOpen ? "rotate-180 text-teal-300" : ""
+                className={`h-4 w-4 text-zinc-400 transition-transform duration-200 ${
+                  accountOpen ? "rotate-180 text-cyan-300" : ""
                 }`}
               />
             </div>
@@ -709,11 +749,11 @@ export function PortalShell({
 
       {/* Main Content Column */}
       <div
-        className={`relative z-10 flex-1 flex flex-col min-w-0 transition-[padding] duration-250 ease-out ${
-          desktopSidebarOpen ? "lg:pl-64" : "lg:pl-0"
+        className={`relative z-10 flex-1 flex flex-col min-w-0 transition-[padding] duration-200 ease-out ${
+          desktopSidebarOpen ? "md:pl-[72px] lg:pl-60" : "md:pl-0"
         }`}
       >
-        {/* Sticky Liquid Glass Smart Header (Synchronized across mobile, tablet, laptop & desktop) */}
+        {/* Sticky 64px Glassmorphic Smart Header (Synchronized across mobile, tablet, laptop & desktop) */}
         <SmartHeader
           user={user}
           businessTimezone={businessTimezone}
@@ -724,6 +764,7 @@ export function PortalShell({
           onThemeChange={setTheme}
           sidebarOpen={desktopSidebarOpen}
           onToggleSidebar={toggleSidebarResponsive}
+          onOpenCommandPalette={() => setCmdOpen(true)}
           onOpenNotifications={() => {
             setAccountOpen(false);
             setNotifOpen(true);
@@ -818,6 +859,25 @@ export function PortalShell({
         onMarkRead={markRead}
         onArchiveToggle={archiveToggleNotification}
         onDelete={deleteNotification}
+      />
+
+      {/* Global Command Search Palette (Cmd+K / Ctrl+K) */}
+      <CommandPaletteModal
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        user={user}
+        themePreference={themePreference}
+        onThemeChange={setTheme}
+        onOpenNotifications={() => {
+          setAccountOpen(false);
+          setNotifOpen(true);
+          void loadNotifications(notifShowHistory);
+        }}
+        onOpenDialog={openUserDialog}
+        onOpenTwoFactorModal={() => {
+          setAccountOpen(false);
+          setSecOpen(true);
+        }}
       />
 
       {/* 2FA & Account Security Modal */}

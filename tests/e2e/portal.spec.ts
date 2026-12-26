@@ -945,6 +945,7 @@ test.describe("Multi-Currency Settlement Portal — End-to-End Acceptance Tests 
     await adminPage.locator('div.p-4', { hasText: "staff@e2e.local" }).locator('button:has-text("Disable Access")').click();
     await expect(adminPage.locator('div.p-4', { hasText: "staff@e2e.local" })).toContainText("Inactive");
 
+    await expect(staffPage).toHaveURL(/\/login\?error=account_disabled/);
     await staffPage.goto("/data-entry");
     await expect(staffPage).toHaveURL(/\/login\?error=account_disabled/);
 

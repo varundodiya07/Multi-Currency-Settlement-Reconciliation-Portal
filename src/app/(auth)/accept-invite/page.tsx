@@ -472,18 +472,18 @@ function AcceptInviteInner() {
         <button
           type="submit"
           disabled={loading}
-          className="flex w-full min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#0B3AE6] px-4 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#082FC0] focus:outline-none focus:ring-2 focus:ring-[#0B3AE6]/40 disabled:opacity-60"
+          className="flex w-full min-h-[48px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#6366F1] to-[#06B6D4] px-4 text-sm font-semibold text-white shadow-[0_8px_22px_-8px_rgba(99,102,241,0.6)] transition-all hover:opacity-95 focus:outline-none focus:ring-2 focus:ring-[#6366F1]/40 disabled:opacity-60"
         >
           <span>{loading ? "Activating..." : "Activate Account"}</span>
           {!loading ? <ArrowRight className="h-4 w-4" /> : null}
         </button>
       </form>
 
-      <div className="mt-6 border-t border-slate-100 pt-4 text-center text-xs text-slate-500">
+      <div className="mt-6 border-t border-slate-200 dark:border-white/8 pt-4 text-center text-xs text-slate-500 dark:text-[#A1A1AA]">
         Already activated?{" "}
         <Link
           href="/login"
-          className="font-semibold text-[#0B3AE6] hover:text-[#082FC0] hover:underline"
+          className="font-semibold text-[#6366F1] dark:text-cyan-400 hover:underline"
         >
           Sign in
         </Link>

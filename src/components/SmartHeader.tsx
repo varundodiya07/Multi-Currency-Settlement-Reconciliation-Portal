@@ -17,6 +17,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  Search,
   ServerCrash,
   Settings,
   ShieldCheck,
@@ -45,6 +46,7 @@ export interface SmartHeaderProps {
   onOpenNotifications: () => void;
   onOpenDialog: (dialog: UserDialogKind, profileTab?: ProfileModalTab) => void;
   onOpenTwoFactorModal: () => void;
+  onOpenCommandPalette?: () => void;
   sidebarOpen?: boolean;
   onToggleSidebar?: () => void;
 }
@@ -97,7 +99,7 @@ function resolveConnectionDisplay(status: RealtimeStatus): {
       return {
         label: "Live",
         chipCls:
-          "bg-emerald-500/15 text-emerald-200 border-emerald-400/35",
+          "bg-emerald-500/12 text-emerald-300 border-emerald-500/30",
         dotCls: "bg-emerald-400",
         Icon: Wifi,
         retryable: false,
@@ -117,7 +119,7 @@ function resolveConnectionDisplay(status: RealtimeStatus): {
       return {
         label: "Reconnecting",
         chipCls:
-          "bg-amber-500/20 text-amber-200 border-amber-400/40",
+          "bg-amber-500/18 text-amber-200 border-amber-400/40",
         dotCls: "bg-amber-400 animate-pulse",
         Icon: RefreshCw,
         retryable: false,
@@ -127,8 +129,8 @@ function resolveConnectionDisplay(status: RealtimeStatus): {
       return {
         label: "Server Unavailable",
         chipCls:
-          "bg-rose-500/25 text-rose-100 border-rose-400/45 hover:bg-rose-500/35",
-        dotCls: "bg-rose-400",
+          "bg-red-500/18 text-red-200 border-red-500/40 hover:bg-red-500/28",
+        dotCls: "bg-red-400",
         Icon: ServerCrash,
         retryable: true,
         spinning: false,
@@ -138,8 +140,8 @@ function resolveConnectionDisplay(status: RealtimeStatus): {
       return {
         label: "Offline",
         chipCls:
-          "bg-rose-500/20 text-rose-200 border-rose-400/40 hover:bg-rose-500/30",
-        dotCls: "bg-rose-400",
+          "bg-red-500/15 text-red-200 border-red-500/35 hover:bg-red-500/25",
+        dotCls: "bg-red-400",
         Icon: WifiOff,
         retryable: true,
         spinning: false,
@@ -148,9 +150,9 @@ function resolveConnectionDisplay(status: RealtimeStatus): {
 }
 
 /**
- * Sticky Apple-inspired Liquid Glass Smart Header synced with the bottom Dynamic Island.
- * Automatically compacts on downward scroll, expands on upward scroll, adapts across
- * mobile/tablet/laptop/desktop, and reuses existing auth/theme/notification handlers.
+ * Sticky 64px Linear/Mercury-inspired glassmorphic top command bar with
+ * Cmd+K global search trigger, live connection status, business clock,
+ * theme switcher, and synchronized account drawer.
  */
 export function SmartHeader({
   user,
@@ -163,6 +165,7 @@ export function SmartHeader({
   onOpenNotifications,
   onOpenDialog,
   onOpenTwoFactorModal,
+  onOpenCommandPalette,
   sidebarOpen = true,
   onToggleSidebar,
 }: SmartHeaderProps) {
@@ -176,7 +179,6 @@ export function SmartHeader({
   const lastScrollYRef = useRef(0);
   const scrollRafRef = useRef<number | null>(null);
 
-  // Post-mount clock & fullscreen feature detection (avoids SSR hydration mismatch)
   useEffect(() => {
     const syncClock = () => setClock(formatHeaderClock(new Date(), businessTimezone));
     syncClock();
@@ -196,7 +198,6 @@ export function SmartHeader({
     };
   }, [businessTimezone]);
 
-  // Smooth scroll-direction detection with hysteresis so scrolling never flickers
   useEffect(() => {
     if (typeof window === "undefined") return;
     lastScrollYRef.current = window.scrollY || 0;
@@ -231,7 +232,6 @@ export function SmartHeader({
     };
   }, []);
 
-  // Close quick-access expandable menu on Escape or outside pointer click
   useEffect(() => {
     if (!menuOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -276,7 +276,7 @@ export function SmartHeader({
     realtimeStatus === "live"
       ? "bg-emerald-400"
       : realtimeStatus === "offline" || realtimeStatus === "unavailable"
-      ? "bg-rose-400"
+      ? "bg-red-400"
       : "bg-amber-400";
 
   return (
@@ -290,11 +290,10 @@ export function SmartHeader({
         aria-label="Settlement Portal Smart Header"
         className={`liquid-glass-header ${
           compact
-            ? "liquid-glass-header-compact rounded-2xl px-3 py-1.5 sm:px-4"
-            : "rounded-2xl sm:rounded-3xl px-3.5 py-2.5 sm:px-5 sm:py-3"
-        } text-slate-100`}
+            ? "liquid-glass-header-compact min-h-[54px] rounded-2xl px-3 py-1.5 sm:px-4"
+            : "min-h-[64px] rounded-2xl px-3.5 py-2 sm:px-5"
+        } text-zinc-100 flex items-center`}
       >
-        {/* Subtle liquid glass specular highlight contained inside header shape */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
@@ -302,9 +301,9 @@ export function SmartHeader({
           <div className="liquid-glass-sheen absolute inset-y-0 -left-1/2 w-[200%]" />
         </div>
 
-        <div className="relative flex items-center justify-between gap-2 min-w-0">
-          {/* Left: Sidebar Toggle + Brand Mark + Compact App Name + Business Date/TZ */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <div className="relative flex w-full items-center justify-between gap-2 min-w-0">
+          {/* Left: Sidebar Rail Toggle + Brand + Search Cmd+K + Clock */}
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             {onToggleSidebar ? (
               <button
                 type="button"
@@ -312,7 +311,7 @@ export function SmartHeader({
                 onClick={onToggleSidebar}
                 aria-label={sidebarOpen ? "Close sidebar menu" : "Open sidebar menu"}
                 title={sidebarOpen ? "Close sidebar menu" : "Open sidebar menu"}
-                className="inline-flex min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] shrink-0 items-center justify-center rounded-xl border border-white/15 bg-slate-900/50 text-teal-300 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+                className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#18181B]/80 text-indigo-300 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1]"
               >
                 {sidebarOpen ? (
                   <PanelLeftClose className="h-4 w-4" />
@@ -321,18 +320,19 @@ export function SmartHeader({
                 )}
               </button>
             ) : null}
+
             <Link
               href={homeHref}
-              className="group flex items-center gap-2.5 min-w-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+              className="group flex items-center gap-2.5 min-w-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1]"
             >
-              <span className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-teal-500/30 via-emerald-500/20 to-slate-900/80 border border-teal-400/35 shadow-inner">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#6366F1] to-[#06B6D4] shadow-[0_6px_16px_-6px_rgba(99,102,241,0.65)] text-white">
                 <svg
                   aria-hidden="true"
                   viewBox="0 0 24 24"
-                  className="h-5 w-5 text-teal-300"
+                  className="h-4.5 w-4.5"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.9"
+                  strokeWidth="2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 >
@@ -343,11 +343,11 @@ export function SmartHeader({
                 </svg>
               </span>
               <span className="min-w-0">
-                <span className="block truncate text-xs sm:text-sm font-bold tracking-tight text-white">
+                <span className="block truncate text-xs sm:text-sm font-bold tracking-[-0.02em] text-white">
                   Settlement Portal
                 </span>
                 <span
-                  className={`block truncate text-[10px] font-medium text-teal-300/90 transition-all duration-200 ${
+                  className={`block truncate text-[10px] font-medium text-cyan-300/90 transition-all duration-200 ${
                     compact ? "h-0 opacity-0 overflow-hidden" : "opacity-100"
                   }`}
                 >
@@ -356,28 +356,45 @@ export function SmartHeader({
               </span>
             </Link>
 
-            {/* Business Date & Timezone Pill (visible md+; also inside Quick Menu on mobile) */}
+            {/* Global Command Palette Search Trigger (Desktop pill / Mobile icon) */}
+            {onOpenCommandPalette ? (
+              <button
+                type="button"
+                data-testid="cmd-palette-trigger"
+                onClick={onOpenCommandPalette}
+                aria-label="Global quick search"
+                title="Open Command Search (Ctrl+K / Cmd+K)"
+                className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-white/10 bg-[#18181B]/90 px-2.5 lg:px-3 text-xs text-zinc-400 hover:border-indigo-500/40 hover:text-white transition-colors"
+              >
+                <Search className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+                <span className="hidden lg:inline truncate max-w-[160px]">Search ledger, routes...</span>
+                <kbd className="hidden lg:inline-flex items-center rounded border border-white/12 bg-black/40 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                  ⌘K
+                </kbd>
+              </button>
+            ) : null}
+
+            {/* Business Date & Timezone Pill */}
             <div
               data-testid="smart-header-clock"
-              className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-900/45 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 tabular-nums shrink-0"
+              className="hidden xl:inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181B]/80 px-2.5 py-1.5 text-[11px] font-mono font-medium text-zinc-300 tabular-nums shrink-0"
               title={`Business Timezone: ${businessTimezone}`}
             >
-              <CalendarClock className="h-3.5 w-3.5 text-teal-300 shrink-0" />
+              <CalendarClock className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
               <span>{clock ? `${clock.dateLabel} · ${clock.timeLabel}` : "--:--"}</span>
-              <span className="text-teal-300/90 font-semibold">{businessTimezone}</span>
+              <span className="text-cyan-300 font-semibold">{businessTimezone}</span>
             </div>
           </div>
 
-          {/* Right: Live Connection, Notifications, Theme Switcher, Fullscreen, Avatar & Quick Menu */}
+          {/* Right: Market/Realtime Status, Alerts Bell, Theme Switcher, Fullscreen, Avatar & Quick Menu */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Connection Indicator */}
             {conn.retryable ? (
               <button
                 type="button"
                 data-testid="smart-header-connection"
                 onClick={onRetryConnection}
                 title="Retry server connection"
-                className={`inline-flex min-h-[36px] sm:min-h-[40px] items-center gap-1.5 rounded-xl border px-2 sm:px-2.5 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${conn.chipCls}`}
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-2 sm:px-2.5 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1] ${conn.chipCls}`}
               >
                 <span className={`h-2 w-2 rounded-full ${conn.dotCls}`} />
                 <ConnIcon className="h-3.5 w-3.5 shrink-0" />
@@ -387,7 +404,7 @@ export function SmartHeader({
               <div
                 data-testid="smart-header-connection"
                 title={`Connection status: ${conn.label}`}
-                className={`inline-flex min-h-[36px] sm:min-h-[40px] items-center gap-1.5 rounded-xl border px-2 sm:px-2.5 text-[11px] font-semibold ${conn.chipCls}`}
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-2 sm:px-2.5 text-[11px] font-semibold ${conn.chipCls}`}
               >
                 <span className={`h-2 w-2 rounded-full ${conn.dotCls}`} />
                 <ConnIcon className={`h-3.5 w-3.5 shrink-0 ${conn.spinning ? "animate-spin" : ""}`} />
@@ -395,31 +412,29 @@ export function SmartHeader({
               </div>
             )}
 
-            {/* Notification Bell with Unread Count */}
             <button
               type="button"
               data-testid="smart-header-bell"
               onClick={onOpenNotifications}
               aria-label="Open notification center"
               title="Notifications & Reminders"
-              className="relative inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-white/15 bg-slate-900/50 text-slate-100 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+              className="relative inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-white/10 bg-[#18181B]/80 text-zinc-200 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1]"
             >
-              <Bell className="h-4 w-4 text-teal-300" />
+              <Bell className="h-4 w-4 text-cyan-300" />
               {unreadCount > 0 ? (
                 <span
                   data-testid="smart-header-unread"
-                  className="absolute -top-1 -right-1 inline-flex min-w-[18px] h-[18px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white shadow-sm"
+                  className="absolute -top-1 -right-1 inline-flex min-w-[18px] h-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white shadow-sm"
                 >
                   {unreadCount > 99 ? "99+" : unreadCount}
                 </span>
               ) : null}
             </button>
 
-            {/* Light / Dark / System 3-Way Switcher (desktop/laptop inline; mobile/tablet inside Quick Menu) */}
             <div
               role="group"
               aria-label="Header theme switcher"
-              className="hidden xl:inline-flex items-center rounded-xl border border-white/15 bg-slate-900/50 p-0.5"
+              className="hidden xl:inline-flex items-center rounded-xl border border-white/10 bg-[#18181B]/85 p-0.5"
             >
               {(
                 [
@@ -437,10 +452,10 @@ export function SmartHeader({
                     aria-pressed={active}
                     title={label}
                     onClick={() => onThemeChange(id)}
-                    className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1] ${
                       active
-                        ? "bg-teal-500/30 text-teal-200 shadow-inner"
-                        : "text-slate-300 hover:text-white hover:bg-white/10"
+                        ? "bg-gradient-to-br from-[#6366F1]/40 to-[#06B6D4]/30 text-white border border-indigo-400/40"
+                        : "text-zinc-400 hover:text-white hover:bg-white/10"
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" />
@@ -449,7 +464,6 @@ export function SmartHeader({
               })}
             </div>
 
-            {/* Fullscreen Toggle (when supported) */}
             {fullscreenSupported ? (
               <button
                 type="button"
@@ -457,42 +471,40 @@ export function SmartHeader({
                 onClick={() => void toggleFullscreen()}
                 aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
                 title={isFullscreen ? "Exit Fullscreen" : "Toggle Fullscreen"}
-                className="hidden md:inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-white/15 bg-slate-900/50 text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+                className="hidden md:inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-white/10 bg-[#18181B]/80 text-zinc-300 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1]"
               >
                 {isFullscreen ? (
-                  <Minimize2 className="h-4 w-4 text-teal-300" />
+                  <Minimize2 className="h-4 w-4 text-cyan-300" />
                 ) : (
                   <Maximize2 className="h-4 w-4" />
                 )}
               </button>
             ) : null}
 
-            {/* User Profile Avatar Chip (opens existing Profile & Sessions dialog) */}
             <button
               type="button"
               data-testid="smart-header-avatar"
               onClick={() => onOpenDialog("profile", "overview")}
               aria-label={`Open profile for ${user.fullName}`}
-              className="hidden sm:inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/15 bg-slate-900/55 pl-1.5 pr-2.5 text-left hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+              className="hidden sm:inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/10 bg-[#18181B]/85 pl-1.5 pr-2.5 text-left hover:border-indigo-500/40 hover:bg-[#1f1f24] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1]"
             >
-              <span className="relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-teal-500 to-emerald-600 text-[11px] font-bold text-white">
+              <span className="relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#6366F1] to-[#06B6D4] text-[11px] font-bold text-white">
                 {initials}
                 <span
                   aria-label="Account online indicator"
-                  className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[#0B1324] ${avatarPresenceColor}`}
+                  className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[#09090B] ${avatarPresenceColor}`}
                 />
               </span>
               <span className="hidden lg:block max-w-[130px] min-w-0 leading-tight">
                 <span className="block truncate text-xs font-semibold text-white">
                   {user.fullName}
                 </span>
-                <span className="block truncate text-[10px] font-semibold uppercase tracking-wide text-teal-300">
+                <span className="block truncate text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
                   {user.isMainAdmin ? "Main Admin" : user.role}
                 </span>
               </span>
             </button>
 
-            {/* Quick-Access Expandable Menu (Synchronized controls + Mobile secondary items) */}
             <div ref={menuContainerRef} className="relative">
               <button
                 type="button"
@@ -501,18 +513,18 @@ export function SmartHeader({
                 aria-expanded={menuOpen}
                 aria-haspopup="menu"
                 aria-label="Quick-access menu"
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/15 bg-slate-900/60 px-2.5 text-xs font-semibold text-slate-100 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#18181B]/85 px-2.5 text-xs font-semibold text-zinc-100 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1]"
               >
-                <span className="relative inline-flex sm:hidden h-6 w-6 items-center justify-center rounded-md bg-gradient-to-br from-teal-500 to-emerald-600 text-[10px] font-bold text-white">
+                <span className="relative inline-flex sm:hidden h-6 w-6 items-center justify-center rounded-md bg-gradient-to-br from-[#6366F1] to-[#06B6D4] text-[10px] font-bold text-white">
                   {initials}
                   <span
-                    className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-1 ring-[#0B1324] ${avatarPresenceColor}`}
+                    className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-1 ring-[#09090B] ${avatarPresenceColor}`}
                   />
                 </span>
                 <span className="hidden sm:inline">Quick Menu</span>
                 <ChevronDown
                   className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                    menuOpen ? "rotate-180 text-teal-300" : "text-slate-300"
+                    menuOpen ? "rotate-180 text-cyan-300" : "text-zinc-400"
                   }`}
                 />
               </button>
@@ -522,20 +534,19 @@ export function SmartHeader({
                   role="menu"
                   aria-label="Smart Header Quick Access"
                   data-testid="smart-header-menu"
-                  className="liquid-glass-panel island-panel-animate glass-scrollbar absolute right-0 top-full mt-2 w-[min(calc(100vw-24px),300px)] max-h-[min(75dvh,540px)] overflow-y-auto overscroll-contain rounded-2xl p-2.5 text-slate-100 z-50 space-y-2"
+                  className="liquid-glass-panel island-panel-animate glass-scrollbar absolute right-0 top-full mt-2 w-[min(calc(100vw-24px),300px)] max-h-[min(75dvh,540px)] overflow-y-auto overscroll-contain rounded-2xl p-2.5 text-zinc-100 z-50 space-y-2"
                 >
-                  {/* Compact Account & Business Time summary */}
-                  <div className="rounded-xl bg-white/5 px-3 py-2 border border-white/10 space-y-1">
+                  <div className="rounded-xl bg-white/[0.04] px-3 py-2 border border-white/8 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-xs font-bold text-white">
                         {user.fullName}
                       </span>
-                      <span className="rounded bg-teal-500/20 border border-teal-400/30 px-1.5 py-0.5 text-[10px] font-bold uppercase text-teal-200 shrink-0">
+                      <span className="rounded bg-indigo-500/20 border border-indigo-400/30 px-1.5 py-0.5 text-[10px] font-bold uppercase text-indigo-200 shrink-0">
                         {user.isMainAdmin ? "Main Admin" : user.role}
                       </span>
                     </div>
-                    <p className="truncate text-[11px] text-slate-300">{user.email}</p>
-                    <p className="flex items-center gap-1.5 text-[10px] font-medium text-teal-300 tabular-nums pt-0.5">
+                    <p className="truncate text-[11px] text-zinc-400">{user.email}</p>
+                    <p className="flex items-center gap-1.5 text-[10px] font-mono text-cyan-300 tabular-nums pt-0.5">
                       <CalendarClock className="h-3 w-3 shrink-0" />
                       <span>
                         {clock ? `${clock.dateLabel} · ${clock.timeLabel}` : "--:--"} ·{" "}
@@ -544,9 +555,8 @@ export function SmartHeader({
                     </p>
                   </div>
 
-                  {/* Theme Switcher inside Menu (accessible across all screen sizes) */}
-                  <div className="rounded-xl bg-white/5 p-2 border border-white/10 space-y-1.5">
-                    <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-300">
+                  <div className="rounded-xl bg-white/[0.04] p-2 border border-white/8 space-y-1.5">
+                    <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                       Theme Mode
                     </p>
                     <div className="grid grid-cols-3 gap-1">
@@ -565,8 +575,8 @@ export function SmartHeader({
                             onClick={() => onThemeChange(id)}
                             className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg text-[11px] font-semibold transition-colors ${
                               active
-                                ? "bg-teal-500/30 text-teal-200 border border-teal-400/40"
-                                : "text-slate-200 hover:bg-white/10"
+                                ? "bg-indigo-500/25 text-white border border-indigo-400/45"
+                                : "text-zinc-300 hover:bg-white/10"
                             }`}
                           >
                             <Icon className="h-3.5 w-3.5" />
@@ -577,7 +587,6 @@ export function SmartHeader({
                     </div>
                   </div>
 
-                  {/* Reused Dialog & Route Shortcuts */}
                   <div className="space-y-1">
                     {fullscreenSupported ? (
                       <button
@@ -587,13 +596,13 @@ export function SmartHeader({
                           setMenuOpen(false);
                           void toggleFullscreen();
                         }}
-                        className="flex w-full min-h-[44px] items-center justify-between gap-2 rounded-xl px-3 text-xs font-medium text-slate-100 hover:bg-white/10"
+                        className="flex w-full min-h-[44px] items-center justify-between gap-2 rounded-xl px-3 text-xs font-medium text-zinc-100 hover:bg-white/10"
                       >
                         <span className="flex items-center gap-2">
                           {isFullscreen ? (
-                            <Minimize2 className="h-4 w-4 text-teal-300" />
+                            <Minimize2 className="h-4 w-4 text-cyan-400" />
                           ) : (
-                            <Maximize2 className="h-4 w-4 text-teal-300" />
+                            <Maximize2 className="h-4 w-4 text-cyan-400" />
                           )}
                           {isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
                         </span>
@@ -622,14 +631,14 @@ export function SmartHeader({
                         setMenuOpen(false);
                         onOpenNotifications();
                       }}
-                      className="flex w-full min-h-[44px] items-center justify-between gap-2 rounded-xl px-3 text-xs font-medium text-slate-100 hover:bg-white/10"
+                      className="flex w-full min-h-[44px] items-center justify-between gap-2 rounded-xl px-3 text-xs font-medium text-zinc-100 hover:bg-white/10"
                     >
                       <span className="flex items-center gap-2">
-                        <Bell className="h-4 w-4 text-teal-300" />
+                        <Bell className="h-4 w-4 text-cyan-400" />
                         Notification Center
                       </span>
                       {unreadCount > 0 ? (
-                        <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                        <span className="rounded-full bg-red-500 px-2 py-0.5 text-[10px] font-bold text-white">
                           {unreadCount}
                         </span>
                       ) : null}
@@ -642,9 +651,9 @@ export function SmartHeader({
                         setMenuOpen(false);
                         onOpenDialog("profile", "overview");
                       }}
-                      className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-medium text-slate-100 hover:bg-white/10"
+                      className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-medium text-zinc-100 hover:bg-white/10"
                     >
-                      <UserIcon className="h-4 w-4 text-teal-300" />
+                      <UserIcon className="h-4 w-4 text-indigo-400" />
                       My Profile &amp; Active Sessions
                     </button>
 
@@ -655,9 +664,9 @@ export function SmartHeader({
                         setMenuOpen(false);
                         onOpenTwoFactorModal();
                       }}
-                      className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-medium text-slate-100 hover:bg-white/10"
+                      className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-medium text-zinc-100 hover:bg-white/10"
                     >
-                      <ShieldCheck className="h-4 w-4 text-teal-300" />
+                      <ShieldCheck className="h-4 w-4 text-emerald-400" />
                       Google Authenticator (2FA)
                     </button>
 
@@ -668,9 +677,9 @@ export function SmartHeader({
                         setMenuOpen(false);
                         onOpenDialog("password");
                       }}
-                      className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-medium text-slate-100 hover:bg-white/10"
+                      className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-medium text-zinc-100 hover:bg-white/10"
                     >
-                      <KeyRound className="h-4 w-4 text-teal-300" />
+                      <KeyRound className="h-4 w-4 text-cyan-400" />
                       Change Password
                     </button>
 
@@ -681,9 +690,9 @@ export function SmartHeader({
                         setMenuOpen(false);
                         onOpenDialog("nav_appearance");
                       }}
-                      className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-medium text-slate-100 hover:bg-white/10"
+                      className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-medium text-zinc-100 hover:bg-white/10"
                     >
-                      <Compass className="h-4 w-4 text-teal-300" />
+                      <Compass className="h-4 w-4 text-indigo-400" />
                       Navigation Dock Settings
                     </button>
 
@@ -693,27 +702,27 @@ export function SmartHeader({
                           href="/admin/staff"
                           role="menuitem"
                           onClick={() => setMenuOpen(false)}
-                          className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-medium text-slate-100 hover:bg-white/10"
+                          className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-medium text-zinc-100 hover:bg-white/10"
                         >
-                          <Users className="h-4 w-4 text-teal-300" />
+                          <Users className="h-4 w-4 text-cyan-400" />
                           Staff Management
                         </Link>
                         <Link
                           href="/admin/audit"
                           role="menuitem"
                           onClick={() => setMenuOpen(false)}
-                          className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-medium text-slate-100 hover:bg-white/10"
+                          className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-medium text-zinc-100 hover:bg-white/10"
                         >
-                          <ClipboardList className="h-4 w-4 text-teal-300" />
+                          <ClipboardList className="h-4 w-4 text-cyan-400" />
                           Audit Log
                         </Link>
                         <Link
                           href="/admin/settings"
                           role="menuitem"
                           onClick={() => setMenuOpen(false)}
-                          className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-medium text-slate-100 hover:bg-white/10"
+                          className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-medium text-zinc-100 hover:bg-white/10"
                         >
-                          <Settings className="h-4 w-4 text-teal-300" />
+                          <Settings className="h-4 w-4 text-cyan-400" />
                           Settings &amp; Backups
                         </Link>
                       </div>
@@ -727,7 +736,7 @@ export function SmartHeader({
                           setMenuOpen(false);
                           onOpenDialog("signout");
                         }}
-                        className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-semibold text-rose-200 hover:bg-rose-500/20"
+                        className="flex w-full min-h-[44px] items-center gap-2 rounded-xl px-3 text-xs font-semibold text-red-300 hover:bg-red-500/15"
                       >
                         <LogOut className="h-4 w-4" />
                         Sign Out

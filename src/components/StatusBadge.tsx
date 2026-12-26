@@ -3,26 +3,49 @@
 import React from "react";
 
 const BADGE_STYLES: Record<string, string> = {
-  cleared: "bg-emerald-50/85 text-emerald-800 border-emerald-200/90",
-  verified: "bg-emerald-50/85 text-emerald-800 border-emerald-200/90",
-  matched: "bg-teal-50/85 text-teal-800 border-teal-200/90",
-  won_reversed: "bg-emerald-50/85 text-emerald-800 border-emerald-200/90",
-  active: "bg-emerald-50/85 text-emerald-800 border-emerald-200/90",
-  pending: "bg-amber-50/85 text-amber-800 border-amber-200/90",
-  open: "bg-amber-50/85 text-amber-800 border-amber-200/90",
-  unmatched: "bg-slate-100/85 text-slate-700 border-slate-300/80",
-  deducted_from_merchant: "bg-sky-50/85 text-sky-800 border-sky-200/90",
-  chargeback: "bg-rose-50/85 text-rose-800 border-rose-200/90",
-  customer_refund: "bg-orange-50/85 text-orange-800 border-orange-200/90",
-  rejected: "bg-rose-50/85 text-rose-800 border-rose-200/90",
-  voided: "bg-slate-200/80 text-slate-700 border-slate-300/80",
-  closed: "bg-slate-100/85 text-slate-700 border-slate-300/80",
-  inactive: "bg-slate-100/85 text-slate-600 border-slate-300/80",
-  expired: "bg-rose-50/85 text-rose-800 border-rose-200/90",
-  fallback: "bg-amber-50/85 text-amber-900 border-amber-300/90",
-  override: "bg-indigo-50/85 text-indigo-800 border-indigo-200/90",
-  recoverable: "bg-rose-50/85 text-rose-800 border-rose-300/90",
-  low_balance: "bg-amber-50/85 text-amber-900 border-amber-300/90",
+  cleared: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
+  verified: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
+  matched: "bg-cyan-500/12 text-cyan-700 dark:text-cyan-300 border-cyan-500/30",
+  won_reversed: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
+  active: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
+  pending: "bg-amber-500/12 text-amber-800 dark:text-amber-300 border-amber-500/30",
+  open: "bg-amber-500/12 text-amber-800 dark:text-amber-300 border-amber-500/30",
+  unmatched: "bg-slate-500/10 text-slate-700 dark:text-zinc-300 border-slate-300 dark:border-white/12",
+  deducted_from_merchant: "bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border-indigo-500/30",
+  chargeback: "bg-red-500/12 text-red-700 dark:text-red-300 border-red-500/30",
+  customer_refund: "bg-orange-500/12 text-orange-700 dark:text-orange-300 border-orange-500/30",
+  rejected: "bg-red-500/12 text-red-700 dark:text-red-300 border-red-500/30",
+  voided: "bg-slate-500/12 text-slate-700 dark:text-zinc-400 border-slate-300 dark:border-white/10",
+  closed: "bg-slate-500/10 text-slate-700 dark:text-zinc-300 border-slate-300 dark:border-white/12",
+  inactive: "bg-slate-500/10 text-slate-600 dark:text-zinc-400 border-slate-300 dark:border-white/10",
+  expired: "bg-red-500/12 text-red-700 dark:text-red-300 border-red-500/30",
+  fallback: "bg-amber-500/12 text-amber-800 dark:text-amber-300 border-amber-500/35",
+  override: "bg-indigo-500/14 text-indigo-700 dark:text-indigo-300 border-indigo-500/35",
+  recoverable: "bg-red-500/12 text-red-700 dark:text-red-300 border-red-500/35",
+  low_balance: "bg-amber-500/14 text-amber-800 dark:text-amber-300 border-amber-500/35",
+};
+
+const DOT_STYLES: Record<string, string> = {
+  cleared: "bg-emerald-500",
+  verified: "bg-emerald-500",
+  matched: "bg-cyan-500",
+  won_reversed: "bg-emerald-500",
+  active: "bg-emerald-500",
+  pending: "bg-amber-500",
+  open: "bg-amber-500",
+  unmatched: "bg-slate-400",
+  deducted_from_merchant: "bg-indigo-500",
+  chargeback: "bg-red-500",
+  customer_refund: "bg-orange-500",
+  rejected: "bg-red-500",
+  voided: "bg-zinc-400",
+  closed: "bg-zinc-400",
+  inactive: "bg-zinc-400",
+  expired: "bg-red-500",
+  fallback: "bg-amber-500",
+  override: "bg-indigo-500",
+  recoverable: "bg-red-500",
+  low_balance: "bg-amber-500",
 };
 
 const LABELS: Record<string, string> = {
@@ -56,14 +79,19 @@ export function StatusBadge({
   label?: string;
 }) {
   const key = value.toLowerCase();
-  const style = BADGE_STYLES[key] ?? "bg-slate-100/85 text-slate-700 border-slate-200/80";
+  const style =
+    BADGE_STYLES[key] ??
+    "bg-slate-500/10 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-white/10";
+  const dotCls = DOT_STYLES[key] ?? "bg-zinc-400";
   const text = label ?? LABELS[key] ?? value;
 
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap backdrop-blur-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] ${style}`}
+      data-no-glass
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-tight whitespace-nowrap ${style}`}
     >
-      {text}
+      <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full shrink-0 ${dotCls}`} />
+      <span>{text}</span>
     </span>
   );
 }

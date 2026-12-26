@@ -127,14 +127,14 @@ export function LoginFormClient({
   return (
     <AuthBackdropShell>
       <div>
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-blue-200/80 bg-blue-50/80 px-2.5 py-0.5 text-[11px] font-semibold text-[#0B3AE6]">
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/90 dark:bg-indigo-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#6366F1] dark:text-indigo-300">
           <ShieldCheck className="h-3.5 w-3.5" />
           Email &amp; Password Sign-In · Role-Based 2FA
         </div>
-        <h1 className="mt-2.5 text-[28px] font-bold tracking-tight text-slate-950 sm:text-[31px]">
+        <h1 className="mt-2.5 text-[28px] font-bold tracking-[-0.02em] text-slate-950 dark:text-[#FAFAFA] sm:text-[31px]">
           Welcome back
         </h1>
-        <p className="mt-1 text-sm text-slate-500">
+        <p className="mt-1 text-sm text-slate-500 dark:text-[#A1A1AA]">
           Sign in with your work email and password. Google Authenticator verification prompts automatically only when enabled for your account.
         </p>
       </div>
@@ -287,7 +287,7 @@ export function LoginFormClient({
         <button
           type="submit"
           disabled={loading}
-          className="flex w-full min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#0B3AE6] px-4 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#082FC0] focus:outline-none focus:ring-2 focus:ring-[#0B3AE6]/40 disabled:opacity-60"
+          className="flex w-full min-h-[48px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#6366F1] to-[#06B6D4] px-4 text-sm font-semibold text-white shadow-[0_8px_22px_-8px_rgba(99,102,241,0.6)] transition-all hover:opacity-95 focus:outline-none focus:ring-2 focus:ring-[#6366F1]/40 disabled:opacity-60"
         >
           <span>
             {loading
@@ -302,11 +302,11 @@ export function LoginFormClient({
         </button>
       </form>
 
-      <div className="mt-6 border-t border-slate-100 pt-4 text-center text-xs text-slate-500">
+      <div className="mt-6 border-t border-slate-200 dark:border-white/8 pt-4 text-center text-xs text-slate-500 dark:text-[#A1A1AA]">
         Have an invitation link or token?{" "}
         <Link
           href="/accept-invite"
-          className="font-semibold text-[#0B3AE6] hover:text-[#082FC0] hover:underline"
+          className="font-semibold text-[#6366F1] dark:text-cyan-400 hover:underline"
         >
           Activate Account
         </Link>
